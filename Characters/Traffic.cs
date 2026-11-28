@@ -10,8 +10,9 @@ namespace Roads.Characters;
 /// sua corsia (a destra, sui viali in una delle due, sui sensi unici nel verso giusto), a ogni incrocio sceglie dove
 /// andare (più spesso dritto, raramente in un vicolo cieco) e attraversa lo slargo su una curva morbida che unisce la
 /// corsia da cui arriva a quella in cui entra. Rallenta prima delle curve, tiene la distanza da chi ha davanti (altre
-/// auto, il giocatore, il personaggio a piedi, il treno e le sbarre del passaggio a livello) e, se l'auto del giocatore
-/// o il personaggio fermi le sbarrano la strada, li aggira passando nell'altra corsia quando è libera. Ai semafori si
+/// auto, il giocatore, il personaggio a piedi, il treno e le sbarre del passaggio a livello). Se un ostacolo non la fa
+/// passare (e non è il rosso, la precedenza, il treno o la coda dietro a loro) si libera sempre allo stesso modo: un po'
+/// indietro sterzando, poi avanti sterzando dall'altra parte fino a rientrare nella sua strada oltre l'ostacolo. Ai semafori si
 /// ferma prima della linea d'arresto col rosso, e col giallo se fa in tempo a fermarsi senza inchiodare.
 /// Precedenze (non ci sono cartelli: regole che si intuiscono guardando): chi è già nell'incrocio va lasciato uscire;
 /// senza semaforo ha la precedenza la strada più importante (statale, poi viale, poi via), tra pari chi viene da
@@ -37,19 +38,10 @@ public sealed class Traffic : IDisposable
     private const float Accel = 2.6f, Decel = 6f, HardDecel = 14f;
     private const float Margin = 0.35f;         // spazio lasciato davanti, oltre al contatto
     private const float QueueGap = 1.7f;        // dietro un veicolo fermo: spazio lasciato (come in una coda vera)
-    private const float BypassGap = 3.5f;       // dietro l'auto del giocatore ferma: spazio per uscire di corsia e superarla
-    // Incastri: dopo JamWait s ferme a vicenda una arretra (al massimo BackTime s a BackSpeed), poi aspetta fino a
-    // HoldTime s che l'altra passi; se nessuna può arretrare, dopo GhostAfter s una passa attraverso
+    private const float SteerMax = 0.6f;        // angolo massimo delle ruote: raggio di sterzata ~1.6
     private const int NoHit = int.MinValue;
-    private const float JamWait = 1.2f, BackSpeed = 1.4f, BackTime = 2.2f, HoldTime = 3.5f, GhostAfter = 9f;
-    // Strada sbarrata dal giocatore: dopo UTurnAfter s chi ha spazio fa inversione a tre punti
-    private const float UTurnAfter = 4f;
-    private const float MakeRoomTime = 0.9f; // retro per avere spazio per uscire di corsia (sorpasso)
-    // Cambio di corsia e sorpasso: il muso gira al massimo di LaneMaxYaw rispetto alla corsia, e solo avanzando (al
-    // massimo LaneCurv radianti per unità di strada): ci si sposta di lato solo così, mai da fermi
-    private const float LaneMaxYaw = 0.4f, LaneCurv = 0.5f;
-    /// <summary>Strada che serve per spostarsi di lato di <paramref name="shift"/> (la fine è più dolce, quindi un po' di più).</summary>
-    private static float ShiftRoom(float shift) => MathF.Abs(shift) / MathF.Sin(LaneMaxYaw) + 5f;
+    // Liberarsi da un ostacolo: dopo UnstickAfter s ferme, retro a BackSpeed e poi avanti a ManeuverSpeed
+    private const float UnstickAfter = 1.5f, BackSpeed = 1.4f, ManeuverSpeed = 2.2f;
 
     private static readonly Vector3[] Paints =
     [
@@ -110,13 +102,8 @@ public sealed class Traffic : IDisposable
     /// <summary>Prove: la velocità di lato più alta (rispetto al muso) e la rotazione più rapida da ferme, senza urti in corso.</summary>
     public float WorstSlide { get; private set; }
     public float WorstSpin { get; private set; }
-    private int Backs, Ghosts, UTurns, Overtakes;
+    private int Unsticks;
     private float _elapsed;       // secondi da inizio partita
-    // Strade (tratto e verso) sbarrate dal giocatore: quando lo si è visto l'ultima volta. Chi deve ancora scegliere
-    // dove girare le evita, per BarredFor secondi dall'ultima volta che qualcuno ci è rimasto bloccato
-    private readonly Dictionary<(RoadEdge, int), float> _barred = new();
-    private const float BarredFor = 30f;
-    private bool Barred(RoadEdge e, int dir) => _barred.TryGetValue((e, dir), out float t) && _elapsed - t < BarredFor;
     public float MinStopGap { get; private set; } = float.MaxValue; // prove: il paraurti più vicino a quello del giocatore, da ferme
 
     /// <summary>Test: se dato, nascono solo veicoli con questa carrozzeria.</summary>
@@ -242,31 +229,15 @@ public sealed class Traffic : IDisposable
         public float TurnD;
         // Andatura
         public float Speed, Cruise, Want;
-        // Aggiramento di un ostacolo fermo: scostamento in più verso sinistra (negativo) e dove vuole arrivare
-        public float Shift, ShiftTarget, Blocked;
-        public float OvertakeTry;     // quando riprovare a sorpassare (dopo un tentativo non riuscito)
-        public Vector2 BypassAt, BarrierAt; // aggiramento: fin dove; strada sbarrata: dov'è l'ostacolo
-        public float Ghost; // per qualche istante ignora le altre auto (si sblocca da un ingorgo senza uscita)
-        // Incastri tra auto (A ferma B e B ferma A, o un giro di più auto): una fa retromarcia e lascia passare
-        public int HitId = NoHit;      // l'auto del traffico che la ferma adesso (NoHit se nessuna)
-        public int GiveWayTo;          // a chi sta lasciando passare
-        public float Backing, Hold;    // retromarcia in corso; poi attesa che l'altra passi
-        public float BackFail;         // ha appena ceduto (o non può arretrare): al prossimo incastro tocca a un'altra
-        public bool Reversing;
-        public RoadEdge? Avoided;      // la scelta già rifatta per evitare una strada sbarrata (non la si rifà di continuo)
-        public float LaneYaw;          // cambiando corsia: quanto il muso è girato rispetto alla corsia (+ a destra)
-        // Strada sbarrata (davanti, o in coda dietro a chi ce l'ha davanti): si sorpassa o si fa inversione
-        public bool DeadEnd;
-        public float UTurnTry;         // quando riprovare l'inversione (dopo un tentativo non riuscito)
-        // Inversione a tre punti: tratti di manovra (avanti o in retro), poi si riparte su EndEdge nel verso EndDir
+        // Da quanto è ferma contro qualcosa
+        public float Blocked;
+        // Per liberarsi da un ostacolo: retro sterzando e avanti sterzando (Moves), poi si rientra sulla traiettoria
+        // RejoinD più avanti di dove ci si era fermati; se non si può, si riprova a UnstickTry
         public List<Move>? Moves;
         public int MoveIdx;
-        public RoadEdge? EndEdge;
-        public int EndDir;
-        public float EndLane, EndS;
-        public bool MakeRoom;          // arretra un po' per avere spazio per uscire di corsia (sorpasso)
+        public float BackD, RejoinD, UnstickTry;
+        public bool Reversing;
         public Curve? BackCurve => Moves?[MoveIdx].C;
-        public float BackD;
         public string Why = ""; // prove: cosa la ferma
         public bool Touching;          // un passo avanti la farebbe entrare in un altro veicolo (TouchId)
         public int TouchId = NoHit;
@@ -350,8 +321,8 @@ public sealed class Traffic : IDisposable
             var (pos0, yaw0, placed) = (v.Pos, v.Yaw, v.Placed);
             bool pushed = v.Knock != Vector2.Zero || v.KnockSpin != 0f;
             Drive(v, dt, world);
-            if (TrackOverlap && placed && !pushed && dt > 0f && v.Ghost <= 0f) MeasureSlide(v, pos0, yaw0, dt);
-            if (TrackOverlap && v.Speed < 0.05f && v.Moves == null && v.Backing <= 0f)
+            if (TrackOverlap && placed && !pushed && dt > 0f) MeasureSlide(v, pos0, yaw0, dt);
+            if (TrackOverlap && v.Speed < 0.05f && v.Moves == null)
             {
                 // Prove: quanto vicino si ferma dietro l'auto del giocatore (paraurti contro paraurti)
                 var c = owned[0];
@@ -471,7 +442,6 @@ public sealed class Traffic : IDisposable
             if (!Allows(o, od)) continue;
             Vector2 leave = o.LeaveDir(node);
             float w = 1f + 1.5f * MathF.Max(0f, Vector2.Dot(arrive, leave));
-            if (Barred(o, od)) w *= 0.001f; // strada sbarrata dal giocatore (c'è già qualcuno fermo lì davanti): la si evita
             if (o.Other(node).Degree == 1) w *= 0.15f;
             if (Vector2.Dot(arrive, leave) < -0.8f) w *= 0.2f; // quasi un'inversione
             options.Add((o, od, w));
@@ -520,12 +490,12 @@ public sealed class Traffic : IDisposable
     }
 
     /// <summary>Punto del percorso a <paramref name="d"/> davanti alla posizione attuale (sul tratto, nella curva, nel tratto dopo).</summary>
-    private static Vector2 PathPoint(Vehicle v, float d, float shift)
+    private static Vector2 PathPoint(Vehicle v, float d)
     {
         if (!v.Turning)
         {
             float rem = v.Remaining;
-            if (d <= rem || v.Turn == null) return LanePoint(v.Edge, v.Dir, v.Lane + shift, v.S + v.Dir * MathF.Min(d, MathF.Max(rem, 0f)));
+            if (d <= rem || v.Turn == null) return LanePoint(v.Edge, v.Dir, v.Lane, v.S + v.Dir * MathF.Min(d, MathF.Max(rem, 0f)));
             d -= MathF.Max(rem, 0f);
         }
         float done = v.Turning ? v.TurnD : 0f;
@@ -540,7 +510,7 @@ public sealed class Traffic : IDisposable
     /// Quanto può avanzare il centro dell'auto prima di toccare qualcosa lungo il percorso (entro <paramref name="look"/>).
     /// Restituisce anche cosa la ferma.
     /// </summary>
-    private float FreeDistance(Vehicle v, float look, float shift, out Circle? hit, out bool train)
+    private float FreeDistance(Vehicle v, float look, out Circle? hit, out bool train)
     {
         hit = null;
         train = false;
@@ -552,13 +522,13 @@ public sealed class Traffic : IDisposable
         for (int i = 0; i < _obstacles.Count; i++)
         {
             var o = _obstacles[i];
-            if (o.Owner == v.Id || (o.Car && v.Ghost > 0f)) continue;
+            if (o.Owner == v.Id) continue;
             if (Vector2.DistanceSquared(o.C, v.Pos) < reach * reach) near[count++] = i;
         }
         var trains = Trains.Current;
         for (float d = 0f; d <= look; d += step)
         {
-            Vector2 front = PathPoint(v, d + v.HalfL - v.HalfW, shift); // dove sarà il cerchio del muso
+            Vector2 front = PathPoint(v, d + v.HalfL - v.HalfW); // dove sarà il cerchio del muso
             for (int k = 0; k < count; k++)
             {
                 var o = _obstacles[near[k]];
@@ -578,11 +548,7 @@ public sealed class Traffic : IDisposable
 
     private void Drive(Vehicle v, float dt, WorldMap world)
     {
-        v.Ghost = MathF.Max(0f, v.Ghost - dt);
-        v.BackFail = MathF.Max(0f, v.BackFail - dt);
-        if (v.Moves != null) { UTurnStep(v, dt, world); return; }
-        if (v.Backing > 0f) { Reverse(v, dt, world); return; }
-        v.Reversing = false;
+        if (v.Moves != null) { UnstickStep(v, dt, world); return; }
 
         // Velocità voluta: crociera, poi più piano verso la curva dell'incrocio, poi lo spazio libero davanti
         float want = MathF.Min(v.Turning ? v.TurnSpeed : Limit(v.Edge) * 1.15f, v.Cruise);
@@ -619,23 +585,11 @@ public sealed class Traffic : IDisposable
         v.YieldTime = v.Yield && v.Speed < 0.3f ? v.YieldTime + dt : 0f;
 
         float look = Math.Clamp(2f + v.Speed * v.Speed / (2f * Decel) + v.Speed * 0.6f, 4f, 16f);
-        float free = FreeDistance(v, look, v.ShiftTarget, out var hit, out bool train);
-        // Dietro un veicolo fermo ci si ferma a QueueGap, mai appoggiati al paraurti; dietro l'auto del giocatore ferma a
-        // BypassGap: lo spazio per uscire di corsia e superarla senza fare retro
-        float margin = hit is { } hv && !hv.Moving && hv.Owner >= -1 ? (hv.Owner == -1 ? BypassGap : QueueGap) : Margin;
+        float free = FreeDistance(v, look, out var hit, out bool train);
+        // Dietro un veicolo fermo ci si ferma a QueueGap, mai appoggiati al paraurti
+        float margin = hit is { } hv && !hv.Moving && hv.Owner >= -1 ? QueueGap : Margin;
         want = MathF.Min(want, MathF.Sqrt(2f * Decel * MathF.Max(0f, free - margin)));
-        if (v.Shift != v.ShiftTarget) want = MathF.Min(want, 2.2f); // mentre cambia corsia va piano
-        // Ha appena arretrato per lasciar passare: aspetta che l'altra se ne vada (o che passi un po')
-        if (v.Hold > 0f)
-        {
-            v.Hold -= dt;
-            var other = Find(v.GiveWayTo);
-            if (other == null || Vector2.Distance(other.Pos, v.Pos) > 6.5f) v.Hold = 0f;
-            else want = 0f;
-        }
 
-        // Bloccata: da un'auto del giocatore o dal personaggio fermi si passa di lato; da un ingorgo tra auto del
-        // traffico (succede negli incroci) dopo un po' si passa attraverso
         bool stuck = (free < margin + 0.85f && want < 0.3f) || v.Touching;
         if (v.Touching && !(free < margin + 0.85f && want < 0.3f))
         {
@@ -646,65 +600,22 @@ public sealed class Traffic : IDisposable
         v.Why = !stuck ? "" : train ? "treno" : hit is { Car: true } hw ? $"auto {hw.Owner}{(v.Touching ? " a contatto" : "")}"
               : hit is { Owner: -1 } ? "giocatore" : hit is { Owner: -2 } ? "personaggio" : hit is { } ? "passante" : "a contatto";
         v.Blocked = stuck ? v.Blocked + dt : 0f;
-        if (!v.Queued && v.Blocked > LongestBlock) LongestBlock = v.Blocked;
-        // In coda per un motivo valido: fermi al semaforo, davanti al treno, dietro a un'auto che è in coda anche lei
+        // In coda per un motivo valido: fermi al semaforo, a dare la precedenza, davanti al treno, dietro a un'auto che
+        // è in coda anche lei o che sta già manovrando per liberarsi. Lì si aspetta e basta.
         Vehicle? ahead = stuck && hit is { Car: true } hc ? Find(hc.Owner) : null;
-        v.Queued = ((v.AtLight || v.Yield) && v.Speed < 0.5f) || (stuck && train) || (ahead?.Queued ?? false);
-        v.HitId = ahead?.Id ?? NoHit;
-        // Strada sbarrata: fermi davanti all'auto del giocatore (o a lui) senza poterla aggirare, o in coda dietro a chi lo
-        // è. Si sorpassa se c'è spazio (sotto); altrimenti, dopo un po', inversione a tre punti; se nemmeno, si aspetta.
-        bool barred = stuck && !train && (hit is { Car: false, Owner: -1 or -2, Moving: false } || (v.Touching && v.TouchId == NoHit && hit == null));
-        if (barred && !v.Turning) _barred[(v.Edge, v.Dir)] = _elapsed; // chi arriva dopo sceglie un'altra strada
-        v.DeadEnd = barred || (ahead?.DeadEnd ?? false);
-        // Dov'è l'ostacolo che sbarra la strada (per chi sorpassa la coda: va superato anche lui)
-        if (barred && hit is { } bh) v.BarrierAt = bh.C;
-        else if (ahead != null && v.DeadEnd) v.BarrierAt = ahead.BarrierAt;
-        if (v.DeadEnd && v.Blocked > UTurnAfter && !v.Turning && v.ShiftTarget == 0f && _elapsed >= v.UTurnTry)
-        {
-            if (!UTurnNearby(v) && PlanKTurn(v)) { UTurns++; v.Blocked = 0f; Pose(v, world, dt); return; }
-            v.UTurnTry = _elapsed + 1f; // si riprova tra poco (magari la corsia opposta si libera)
-        }
-        // Diretta verso una strada sbarrata: chi deve ancora svoltare cambia uscita (così la coda non si allunga)
-        if (v.Next != null && !v.Turning && v.Next != v.Avoided && Barred(v.Next, v.NextDir)) { PlanNext(v); v.Avoided = v.Next; }
-        // Incastrate a vicenda: una arretra e lascia passare (tocca a lei se è la scelta del giro)
-        if (ahead != null && !v.Queued && v.Blocked > JamWait && v.Hold <= 0f && Jam(v) is { } turn)
-        {
-            if (turn == JamTurn.Back)
-            {
-                v.Backing = BackTime;
-                Backs++;
-                v.GiveWayTo = ahead.Id;
-                v.Blocked = 0f;
-            }
-            else { v.Ghost = 2.5f; Ghosts++; } // nessuna può arretrare: passa attraverso, una volta sola
-        }
-        // Un passante fermo davanti da un po' (in piazza, a metà attraversamento): gli si chiede strada e si scansa
+        v.Queued = ((v.AtLight || v.Yield) && v.Speed < 0.5f) || (stuck && train) || (ahead != null && (ahead.Queued || ahead.Moves != null));
+        if (!v.Queued && v.Blocked > LongestBlock) LongestBlock = v.Blocked;
+        // Un passante fermo davanti da un po': gli si chiede strada e si scansa
         if (stuck && hit is { Owner: -3 } ped && v.Blocked > 1.5f) _makeWay.Add((ped.C, v.Pos, v.Heading));
-        if (stuck && hit is { } h && !train)
+        // Ostacolo che non fa passare (qualunque sia): un po' indietro sterzando, poi avanti sterzando dall'altra parte
+        // fino a rientrare nella propria strada oltre l'ostacolo
+        if (stuck && !v.Queued && !v.Knocked && v.Blocked > UnstickAfter && _elapsed >= v.UnstickTry)
         {
-            // Ingorgo vero o strada sbarrata (nessuno davanti aspetta il verde o il treno): lontano dagli occhi del
-            // giocatore, dopo un po', l'auto se ne va (sparisce nella nebbia e ne nasce un'altra)
-            if (v.Blocked > 10f && !(ahead?.Queued ?? false) && Vector2.Distance(v.Pos, _focus) > 45f) v.Dead = true;
-            // Sorpasso: di un ostacolo fermo (l'auto del giocatore, lui, un'auto rotta) o di tutta la coda ferma davanti
-            // a lui, se c'è spazio. Sul doppio senso nella corsia opposta (libera, e c'è strada per rientrare prima
-            // dell'incrocio); sul viale nell'altra corsia dello stesso senso.
-            else if (v.Blocked > 2f && v.ShiftTarget == 0f && MathF.Abs(v.Shift) < 0.01f && _elapsed >= v.OvertakeTry
-                     && ((!h.Car && !h.Moving) || ahead is { DeadEnd: true, Moves: null }))
-            {
-                v.BypassAt = h.Car ? v.BarrierAt : h.C; // l'ostacolo da superare (anche per chi prima fa spazio in retro)
-                if (!TryOvertake(v, v.BypassAt) && !ChangeLane(v)) v.OvertakeTry = _elapsed + 0.5f; // si riprova tra poco
-            }
+            if (PlanUnstick(v, free)) { Unsticks++; v.Blocked = 0f; Pose(v, world, dt); return; }
+            v.UnstickTry = _elapsed + 1f; // adesso non c'è posto: si riprova tra poco
         }
-        // Finito l'aggiramento (l'ostacolo è alle spalle e la propria corsia è libera) si rientra
-        if (v.ShiftTarget != 0f)
-        {
-            bool passed = Vector2.Dot(v.BypassAt - v.Pos, v.Heading) < -2.2f;
-            if (v.Turning || v.Remaining < ShiftRoom(v.Shift)) v.ShiftTarget = 0f; // rientra in tempo per l'incrocio
-            else if (passed && FreeDistance(v, 5f, 0f, out _, out _) >= 5f) v.ShiftTarget = 0f;
-            // Ferma a metà spostamento (il muso tocca l'ostacolo): un po' di retro e si riprova; se dietro non c'è
-            // posto si rinuncia e si torna in corsia ad aspettare
-            else if (v.Blocked > 1.5f && _elapsed >= v.OvertakeTry && !MakeRoom(v)) v.ShiftTarget = 0f;
-        }
+        // Lontano dagli occhi del giocatore, ferma da tanto: se ne va (sparisce nella nebbia e ne nasce un'altra)
+        if (stuck && !v.Queued && v.Blocked > 10f && Vector2.Distance(v.Pos, _focus) > 45f) v.Dead = true;
 
         // Appena urtato si inchioda (la spinta dell'urto lo fa scivolare); poi si rientra in corsia piano, sterzando
         if (v.Knocked) want = 0f;
@@ -719,29 +630,20 @@ public sealed class Traffic : IDisposable
 
         // Mai dentro un altro veicolo, nel giocatore o in un passante: se il passo ci entrerebbe, ci si ferma a contatto
         float dist = v.Speed * dt;
-        if (v.OffTrack && !v.Knocked)
+        bool moved;
+        if (v.OffTrack && !v.Knocked) moved = dist <= 0f || Realign(v, dist); // dopo un urto: si rientra guidando
+        else
         {
-            // Fuori traiettoria dopo un urto: ci si rientra guidando (avanti sterzando, o in retro se si è girati di
-            // traverso), mai scivolando di lato
-            bool moved = dist <= 0f || Realign(v, dist);
-            if (!moved) v.Speed = 0f;
-            v.Touching = !moved || (dist <= 0f && want > 0.3f && v.Touching);
-            Pose(v, world, dt);
-            return;
+            moved = !StepBlocked(v, dist);
+            if (moved) Advance(v, dist);
         }
-        bool touching = StepBlocked(v, dist);
-        if (touching)
-        {
-            dist = 0f;
-            v.Speed = 0f;
-        }
+        if (!moved) v.Speed = 0f;
         // A contatto con chi le impedisce di avanzare (anche se davanti la strada sembra libera: di traverso dopo un
-        // urto): conta come ferma, per sbloccare l'incastro. Da ferma (velocità azzerata) resta com'era.
-        v.Touching = touching || (dist <= 0f && want > 0.3f && v.Touching);
-        LaneSteer(v, dist);
-        Advance(v, dist);
+        // urto): conta come ferma. Da ferma (velocità azzerata) resta com'era.
+        v.Touching = !moved || (dist <= 0f && want > 0.3f && v.Touching);
         Pose(v, world, dt);
     }
+
 
     private readonly Dictionary<RoadNode, bool> _hasLight = new();
 
@@ -842,7 +744,7 @@ public sealed class Traffic : IDisposable
         float mid = yaw0 + 0.5f * Noise.WrapAngle(v.Yaw - yaw0);
         Vector2 right = new(MathF.Cos(mid), -MathF.Sin(mid));
         float slide = MathF.Abs(Vector2.Dot(step, right)) / dt;
-        if (slide > WorstSlide) { WorstSlide = slide; SlideWho = $"auto {v.Id} a {v.Pos.X:F0},{v.Pos.Y:F0} ({v.Why}{(v.Moves != null ? ", inversione" : "")}{(v.Backing > 0f ? ", retro" : "")}{(v.OffTrack ? ", fuori traiettoria" : "")}{(v.Turning ? ", curva" : "")})"; }
+        if (slide > WorstSlide) { WorstSlide = slide; SlideWho = $"auto {v.Id} a {v.Pos.X:F0},{v.Pos.Y:F0} ({v.Why}{(v.Moves != null ? ", si libera" : "")}{(v.OffTrack ? ", fuori traiettoria" : "")}{(v.Turning ? ", curva" : "")})"; }
         if (step.Length() < 1e-4f)
         {
             float spin = MathF.Abs(Noise.WrapAngle(v.Yaw - yaw0)) / dt;
@@ -858,20 +760,8 @@ public sealed class Traffic : IDisposable
         Vehicle? w = null;
         foreach (var v in _cars) if (!v.Queued && (w == null || v.Blocked > w.Blocked)) w = v;
         if (w == null || w.Blocked <= 0f) return "nessuna";
-        return $"auto {w.Id} da {w.Blocked:F1} s ({w.Why}{(w.Yield ? ", dà precedenza" : "")}{(w.Hold > 0f ? ", lascia passare" : "")}"
-               + $"{(w.Turning ? ", nell'incrocio" : "")}, {w.Edge.Layout} resta {w.Remaining:F1} shift {w.ShiftTarget:F2}, a {w.Pos.X:F0},{w.Pos.Y:F0})" + Chain(w);
-    }
-
-    private string Chain(Vehicle w)
-    {
-        var sb = new System.Text.StringBuilder();
-        var cur = Find(w.HitId);
-        for (int i = 0; i < 5 && cur != null && cur != w; i++, cur = Find(cur.HitId))
-            sb.Append($" -> auto {cur.Id} [ferma {cur.Blocked:F1} s, {cur.Why}, v {cur.Speed:F1}, vuole {cur.Want:F1}, "
-                      + $"coda {cur.Queued}, urtata {cur.Knocked}, fuori traiettoria {cur.OffTrack}, retro {cur.Backing:F1}, "
-                      + $"attesa {cur.Hold:F1}, ceduto {cur.BackFail:F1}, curva {cur.Turning}, resta {cur.Remaining:F1}, next {cur.Next != null}]");
-        if (cur == w) sb.Append(" -> (giro chiuso)");
-        return sb.ToString();
+        return $"auto {w.Id} da {w.Blocked:F1} s ({w.Why}{(w.Moves != null ? ", si libera" : "")}{(w.Turning ? ", nell'incrocio" : "")}, "
+               + $"{w.Edge.Layout} resta {w.Remaining:F1}, a {w.Pos.X:F0},{w.Pos.Y:F0})";
     }
 
     private Vehicle? Find(int id)
@@ -880,122 +770,181 @@ public sealed class Traffic : IDisposable
         return null;
     }
 
-    private enum JamTurn { Back, Ghost }
+    // ------------------------------------------------------------------ liberarsi da un ostacolo
 
     /// <summary>Un tratto di manovra: la curva e se la si fa in retro (col muso al contrario).</summary>
     private readonly record struct Move(Curve C, bool Rev);
 
+    /// <summary>Direzione <paramref name="h"/> girata di <paramref name="a"/> radianti (positivo: verso destra).</summary>
+    private static Vector2 Turned(Vector2 h, float a) => h * MathF.Cos(a) + RightOf(h) * MathF.Sin(a);
+
+    /// <summary>Punto della traiettoria a <paramref name="d"/> davanti e la direzione lì (null se non c'è).</summary>
+    private static (Vector2 P, Vector2 H)? PathPose(Vehicle v, float d)
+    {
+        Vector2 h = PathPoint(v, d + 0.3f) - PathPoint(v, d - 0.3f);
+        return h.LengthSquared() < 1e-6f ? null : (PathPoint(v, d), Vector2.Normalize(h));
+    }
 
     /// <summary>
-    /// <paramref name="v"/> è in un incastro (seguendo chi ferma chi si torna a lei: due auto muso contro fianco
-    /// nell'incrocio, o un giro di più auto) e tocca a lei sbloccarlo? Arretra una sola auto del giro: chi sta
-    /// aggirando un ostacolo (è fuori dalla sua corsia), altrimenti il numero più alto, saltando chi ha appena ceduto o
-    /// non riesce ad arretrare. Null se non è un incastro o tocca a un'altra.
+    /// L'unica manovra per liberarsi: un po' indietro sterzando (il muso si gira da una parte), poi avanti fino a
+    /// passare di fianco all'ostacolo, poi di nuovo nella propria strada oltre l'ostacolo. <paramref name="free"/> =
+    /// quanto c'è fino all'ostacolo. Si prova prima a sinistra, poi a destra, con poca retro e poi con di più; la prima
+    /// manovra che sta sulla strada, non tocca nessun veicolo né passante fermo e non sterza più di quanto può un'auto
+    /// è quella buona. False se adesso non ce n'è una possibile.
     /// </summary>
-    private JamTurn? Jam(Vehicle v)
+    private bool PlanUnstick(Vehicle v, float free)
     {
-        Vehicle? chosen = null;
-        float best = float.MinValue;
-        bool anyEligible = false;
-        var cur = v;
-        for (int i = 0; i < 8; i++)
+        Vector2 p0 = v.Pos, h0 = v.Heading;
+        float pass = free + v.HalfL * 2f;                          // all'altezza dell'ostacolo
+        foreach (int side in new[] { -1, 1 })                      // -1: si passa a sinistra (corsia opposta)
+        foreach (float back in new[] { 0.6f, 1.2f, 2f })             // quanto si arretra
+        foreach (float turn in new[] { 0.4f, 0.65f })              // quanto si gira il muso arretrando
         {
-            if (cur.BackFail <= 0f)
+            Vector2 hq = Turned(h0, side * turn);
+            // Arco in retro: la corda va lungo la direzione media, lunga quanto l'arco per sin(x)/x
+            float half = turn * 0.5f;
+            Vector2 q = p0 - Vector2.Normalize(h0 + hq) * (back * MathF.Sin(half) / half);
+            var reverse = new Curve(p0, -h0, q, -hq, back * 0.35f);
+            if (!Drivable(v, reverse, true)) continue;
+            if (PathPose(v, pass) is not { } at) continue;
+            foreach (float aside in new[] { 1.4f, 2f, 2.7f })      // di quanto ci si sposta di lato per passare
             {
-                anyEligible = true;
-                float score = (cur.ShiftTarget != 0f ? 1e6f : 0f) + cur.Id;
-                if (score > best) { best = score; chosen = cur; }
+                Vector2 p = at.P + RightOf(at.H) * (side * aside);
+                var outward = new Curve(q, hq, p, at.H, Vector2.Distance(q, p) * 0.4f);
+                if (!Drivable(v, outward, false)) continue;
+                foreach (float beyond in new[] { 4f, 6.5f })       // dove si rientra: oltre l'ostacolo
+                {
+                    float d = pass + beyond;
+                    if (PathPose(v, d) is not { } to) continue;
+                    var back2 = new Curve(p, at.H, to.P, to.H, Vector2.Distance(p, to.P) * 0.4f);
+                    if (!Drivable(v, back2, false)) continue;
+                    v.Moves = [new Move(reverse, true), new Move(outward, false), new Move(back2, false)];
+                    v.MoveIdx = 0;
+                    v.BackD = 0f;
+                    v.RejoinD = d;
+                    v.Offset = Vector2.Zero; // la manovra parte dalla posa vera: gli scostamenti sono già dentro di lei
+                    v.YawOffset = 0f;
+                    return true;
+                }
             }
-            var next = Find(cur.HitId);
-            // Il giro si interrompe: chi sta davanti si muove, aspetta per una buona ragione, o non è ancora fermo da un po'
-            if (next == null || next.Queued || next.Backing > 0f || next.Blocked < JamWait * 0.5f) return null;
-            if (next == v)
-            {
-                if (anyEligible) return chosen == v ? JamTurn.Back : null;
-                // Nessuno può arretrare: dopo un po' passa attraverso chi ha il numero più alto
-                return v.Blocked > GhostAfter && v.Id >= MaxId(v) ? JamTurn.Ghost : null;
-            }
-            cur = next;
         }
-        return null;
-    }
-
-    private int MaxId(Vehicle v)
-    {
-        int max = v.Id;
-        var cur = Find(v.HitId);
-        for (int i = 0; i < 8 && cur != null && cur != v; i++, cur = Find(cur.HitId)) max = Math.Max(max, cur.Id);
-        return max;
+        return false;
     }
 
     /// <summary>
-    /// Retromarcia per sbloccare un incastro: arretra piano lungo la propria traiettoria (dalla curva dell'incrocio fino
-    /// al tratto d'arrivo, mai oltre il suo inizio), senza urtare niente, finché l'altra non riparte o finisce il tempo;
-    /// poi aspetta che passi.
+    /// La curva si può fare? Sta sulla strada (o nello slargo), non sterza più di quanto può un'auto e lungo tutta la
+    /// curva non si tocca nessun veicolo né passante che sia lì adesso.
     /// </summary>
-    private void Reverse(Vehicle v, float dt, WorldMap world)
+    private bool Drivable(Vehicle v, Curve c, bool reverse)
     {
-        v.Backing -= dt;
-        v.Reversing = true;
-        v.Speed = 0f;
-        v.Want = 0f;
-        v.Brake = 0f;
-        if (!v.MakeRoom) v.Blocked = 0f; // facendo spazio per un sorpasso si è ancora bloccati (il conto non riparte)
-        v.HitId = NoHit;
-        v.Queued = v.Yield = v.AtLight = false;
-        var other = Find(v.GiveWayTo);
-        float d = BackSpeed * dt;
-        // (facendo spazio per un sorpasso non ci si appoggia a chi sta dietro: anche lui deve poter uscire di corsia)
-        bool moved = v.Backing > 0f && (other != null || (v.MakeRoom && GapBehind(v, out _) > 1f)) && TryBack(v, d);
-        if (v.MakeRoom && (!moved || v.Backing <= 0f))
+        const float step = 0.3f;
+        float maxCurv = MathF.Tan(SteerMax) / WheelBase;
+        float now = DepthAgainst(BoxOf(v), v, null) + 0.002f; // già a contatto (dopo un urto): almeno non entrarci di più
+        Vector2 prevT = c.Tangent(0f);
+        for (float s = step; s <= c.Length + step * 0.5f; s += step)
         {
-            // Fatto spazio: si riprova subito a uscire di corsia (prima di tornare a ridosso dell'ostacolo); se non si è
-            // riusciti ad arretrare abbastanza, si riprova più tardi (OvertakeTry)
-            bool backed = v.Backing < MakeRoomTime - 0.3f;
-            v.MakeRoom = false;
-            v.Backing = 0f;
-            v.Reversing = false;
-            v.Hold = 0f;
-            if (backed && !TryOvertake(v, v.BypassAt)) ChangeLane(v);
-            Pose(v, world, dt);
+            float t = MathF.Min(s, c.Length);
+            Vector2 p = c.At(t), tan = c.Tangent(t), h = tan * (reverse ? -1f : 1f);
+            float turnHere = MathF.Abs(MathF.Atan2(prevT.X * tan.Y - prevT.Y * tan.X, Vector2.Dot(prevT, tan)));
+            if (turnHere > maxCurv * step * 1.15f) return false;
+            prevT = tan;
+            Vector2 f = h * v.HullOffset;
+            if (_world != null && (!_world.IsRoad(new Vector3(p.X + f.X, 0f, p.Y + f.Y)) || !_world.IsRoad(new Vector3(p.X - f.X, 0f, p.Y - f.Y))))
+                return false;
+            var box = BoxOf(v, p, MathF.Atan2(h.X, h.Y));
+            if (DepthAgainst(box, v, null) > now || PedestrianIn(box)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Manovra in corso: un tratto alla volta, piano. Se qualcosa è d'intralcio ci si ferma e si aspetta; ferma troppo a
+    /// lungo, la manovra si lascia lì (l'auto resta dov'è e, se ancora bloccata, ne cerca un'altra da lì).
+    /// </summary>
+    private void UnstickStep(Vehicle v, float dt, WorldMap world)
+    {
+        // Urtata dall'auto del giocatore durante la manovra: la si lascia e si guida come sempre (scivola, poi rientra)
+        if (v.Knock != Vector2.Zero || v.KnockSpin != 0f || v.Offset != Vector2.Zero)
+        {
+            LeaveMoves(v);
+            Drive(v, dt, world);
             return;
         }
-        // L'altra è ripartita: basta così (ma almeno un attimo di retro, per lasciarle spazio vero)
-        bool freed = other != null && other.Blocked <= 0f && other.Speed > 0.3f && v.Backing < BackTime - 0.6f;
-        if (!moved || freed)
-        {
-            // Se non è riuscita a muoversi affatto, al prossimo tentativo prova un'altra del giro
-            v.BackFail = v.Backing > BackTime - 0.15f ? 8f : 5f;
-            v.Backing = 0f;
-            v.Reversing = false;
-            v.Hold = HoldTime;
-        }
+        v.Want = v.Brake = 0f;
+        v.Touching = false;
+        v.Queued = v.Yield = v.AtLight = false;
+        v.Why = "si libera";
+        var m = v.Moves![v.MoveIdx];
+        v.Reversing = m.Rev;
+        v.Speed = m.Rev ? BackSpeed : ManeuverSpeed;
+        bool moved = StepMoves(v, v.Speed * dt);
+        if (!moved) v.Speed = 0f;
+        v.Blocked = moved ? 0f : v.Blocked + dt;
+        if (v.Moves != null && v.Blocked > 3f) LeaveMoves(v);
         Pose(v, world, dt);
-        if (moved) v.Spin -= d / (CarModel.WheelRadius * Scale);
     }
 
     /// <summary>
-    /// Spazio libero dietro <paramref name="v"/> (dal suo paraurti posteriore a quello dell'auto del traffico più vicina
-    /// dietro di lei, nella sua fila), e chi è.
+    /// Avanza di <paramref name="d"/> nel tratto di manovra in corso, se lì c'è posto; finiti i tratti si è di nuovo
+    /// sulla propria strada, <see cref="Vehicle.RejoinD"/> più avanti di dove ci si era fermati. True se si è mossa.
     /// </summary>
-    private float GapBehind(Vehicle v, out Vehicle? who)
+    private bool StepMoves(Vehicle v, float d)
     {
-        who = null;
-        float best = float.MaxValue;
-        Vector2 back = -v.Heading, side = RightOf(v.Heading);
-        foreach (var o in _cars)
+        var m = v.Moves![v.MoveIdx];
+        float to = MathF.Min(v.BackD + d, m.C.Length);
+        Vector2 pos = m.C.At(to), h = m.C.Tangent(to) * (m.Rev ? -1f : 1f);
+        float yaw = MathF.Atan2(h.X, h.Y);
+        if (!Free(v, pos, yaw) || PedestrianIn(BoxOf(v, pos, yaw))) return false;
+        v.BackD = to;
+        if (v.BackD < m.C.Length - 1e-3f) return true;
+        if (++v.MoveIdx < v.Moves.Count) { v.BackD = 0f; return true; }
+        // Fatto: di nuovo sulla propria traiettoria, oltre l'ostacolo
+        v.Moves = null;
+        v.MoveIdx = 0;
+        v.BackD = 0f;
+        v.Reversing = false;
+        v.Offset = Vector2.Zero;
+        v.YawOffset = 0f;
+        Advance(v, v.RejoinD);
+        return true;
+    }
+
+    /// <summary>Lascia la manovra dove si è: la posa diventa uno scostamento dalla traiettoria, da cui si rientra guidando.</summary>
+    private void LeaveMoves(Vehicle v)
+    {
+        v.Moves = null;
+        v.MoveIdx = 0;
+        v.BackD = 0f;
+        v.Reversing = false;
+        Rebase(v, v.Pos, v.Yaw);
+        v.Blocked = 0f;
+    }
+
+    /// <summary>
+    /// L'auto è in <paramref name="pos"/> con il muso a <paramref name="yaw"/>: il punto della traiettoria si sposta
+    /// all'altezza di dove è (avanti o indietro lungo la marcia) e il resto diventa scostamento. La posa che ne risulta
+    /// è esattamente quella data: nessun salto, nemmeno in curva.
+    /// </summary>
+    private void Rebase(Vehicle v, Vector2 pos, float yaw)
+    {
+        float along = Vector2.Dot(pos - PathPoint(v, 0f), PathHeading(v));
+        if (along > 0f) Advance(v, along);
+        else if (v.Turning) v.TurnD = MathF.Max(0f, v.TurnD + along);
+        else
         {
-            if (o == v || o.Dead) continue;
-            Vector2 rel = o.Pos - v.Pos;
-            float along = Vector2.Dot(rel, back);
-            if (along <= 0f) continue;
-            if (MathF.Abs(Vector2.Dot(rel, side)) > v.HalfW + o.HalfW + 0.3f) continue; // in un'altra corsia
-            // Quanto sporge l'altra verso di noi, com'è girata
-            float reach = MathF.Abs(Vector2.Dot(o.Heading, back)) * o.HalfL + MathF.Abs(Vector2.Dot(RightOf(o.Heading), back)) * o.HalfW;
-            float gap = along - v.HalfL - reach;
-            if (gap < best) { best = gap; who = o; }
+            float lo = MathF.Min(StartS(v.Edge, v.Dir), EndS(v.Edge, v.Dir)), hi = MathF.Max(StartS(v.Edge, v.Dir), EndS(v.Edge, v.Dir));
+            v.S = Math.Clamp(v.S + v.Dir * along, lo, hi);
         }
-        return best;
+        Vector2 path = PathHeading(v);
+        v.Offset = pos - PathPoint(v, 0f);
+        v.YawOffset = Noise.WrapAngle(yaw - MathF.Atan2(path.X, path.Y));
+    }
+
+    private bool PedestrianIn(in VehicleBox box)
+    {
+        foreach (var o in _obstacles)
+            if (o.Owner < -1 && box.CircleDepth(o.C, o.R, out _) > 0.002f) return true;
+        return false;
     }
 
     /// <summary>L'auto del traffico in cui il rettangolo entra di più (NoHit se nessuna).</summary>
@@ -1008,317 +957,7 @@ public sealed class Traffic : IDisposable
         return id;
     }
 
-    private bool PedestrianIn(in VehicleBox box)
-    {
-        foreach (var o in _obstacles)
-            if (o.Owner < -1 && box.CircleDepth(o.C, o.R, out _) > 0.002f) return true;
-        return false;
-    }
-
-    /// <summary>
-    /// Avanza di <paramref name="d"/> nel tratto di manovra in corso (avanti o in retro), se lì c'è posto; finiti tutti i
-    /// tratti, conclude la manovra (v.End). True se si è mossa.
-    /// </summary>
-    private bool StepMoves(Vehicle v, float d)
-    {
-        var m = v.Moves![v.MoveIdx];
-        v.Reversing = m.Rev;
-        float to = MathF.Min(v.BackD + d, m.C.Length);
-        Vector2 pos = m.C.At(to), h = m.C.Tangent(to) * (m.Rev ? -1f : 1f);
-        float yaw = Noise.WrapAngle(MathF.Atan2(h.X, h.Y) + v.YawOffset);
-        // Ferma da troppo (chi le sta intorno non si sposta): ultima risorsa, passa attraverso le auto del traffico
-        // (mai attraverso il giocatore o i passanti)
-        if (v.Blocked > GhostAfter) { v.Ghost = 4f; Ghosts++; v.Blocked = 0f; }
-        var box = BoxOf(v, pos + v.Offset, yaw);
-        bool free = v.Ghost > 0f ? DepthAgainst(box, v, null, traffic: false) <= 0.002f : Free(v, pos + v.Offset, yaw);
-        if (!free || PedestrianIn(box)) return false;
-        v.BackD = to;
-        if (v.BackD < m.C.Length - 1e-3f) return true;
-        if (++v.MoveIdx < v.Moves.Count) { v.BackD = 0f; return true; }
-
-        // Inversione finita: si riparte nell'altro senso sullo stesso tratto
-        v.Moves = null;
-        v.MoveIdx = 0;
-        v.BackD = 0f;
-        (v.Edge, v.Dir, v.Lane, v.S) = (v.EndEdge!, v.EndDir, v.EndLane, v.EndS);
-        v.Turning = false;
-        v.Reversing = false;
-        v.DeadEnd = false;
-        PlanNext(v);
-        return true;
-    }
-
-    /// <summary>
-    /// Inversione a tre punti in corso: un tratto di manovra alla volta, piano; se qualcosa è d'intralcio ci si ferma e
-    /// si aspetta (dopo GhostAfter s si passa attraverso le auto del traffico, vedi StepMoves).
-    /// </summary>
-    private void UTurnStep(Vehicle v, float dt, WorldMap world)
-    {
-        v.Speed = v.Want = v.Brake = 0f;
-        v.Touching = false;
-        v.Queued = v.Yield = v.AtLight = false;
-        v.HitId = NoHit;
-        v.Why = "inversione";
-        v.BackFail = MathF.Max(v.BackFail, 1f); // negli incastri arretra l'altra: lei sta già facendo manovra
-        float d = BackSpeed * dt;
-        bool moved = StepMoves(v, d);
-        v.Blocked = moved ? 0f : v.Blocked + dt;
-        Pose(v, world, dt);
-        if (moved) v.Spin += (v.Reversing ? -d : d) / (CarModel.WheelRadius * Scale);
-    }
-
-    /// <summary>Qui vicino un'altra auto sta già facendo inversione? Una alla volta (le manovre non si vedono a vicenda).</summary>
-    private bool UTurnNearby(Vehicle v)
-    {
-        foreach (var o in _cars)
-            if (o != v && o.Moves != null && Vector2.DistanceSquared(o.Pos, v.Pos) < 15f * 15f) return true;
-        return false;
-    }
-
-    /// <summary>
-    /// Inversione a tre punti sul posto (strade a doppio senso): avanti sterzando a sinistra fin quasi al bordo opposto,
-    /// retro sterzando a destra fin quasi al proprio bordo, avanti nella corsia opposta. Solo se la carreggiata è larga
-    /// abbastanza, tutto resta su strada e la corsia opposta è libera. False se non si può.
-    /// </summary>
-    private bool PlanKTurn(Vehicle v)
-    {
-        var e = v.Edge;
-        if (v.Turning || e.Layout != RoadLayout.TwoWay || !Allows(e, -v.Dir)) return false;
-        if (v.Remaining < 5f || (v.S - StartS(e, v.Dir)) * v.Dir < 2f) return false;
-        if (!OppositeClear(v, 9f)) return false;
-        Vector2 d = e.Tangent(v.S) * v.Dir, r = RightOf(d);
-        Vector2 c0 = e.At(v.S);
-        float hw = e.HalfWidth, hl = v.HalfL;
-        Vector2 P(float x, float y) => c0 + d * x + r * y;
-        Vector2 H(float deg) { float a = deg * MathF.PI / 180f; return d * MathF.Cos(a) - r * MathF.Sin(a); } // + = a sinistra
-        float y0 = Vector2.Dot(v.Pos - c0, r);
-        // 1) avanti a sinistra fino a 70°: il muso arriva a 15 cm dal bordo opposto
-        float yA = -hw + hl * MathF.Sin(70f * MathF.PI / 180f) + 0.15f;
-        float xA = (y0 - yA) * 1.43f;                         // corda di un arco di 70° (inclinata di 35°)
-        // 2) in retro a destra fino a 125°: la coda arriva a 15 cm dal proprio bordo
-        float yB = hw - 0.15f - hl * MathF.Sin(125f * MathF.PI / 180f);
-        float xB = xA + (yB - yA) * 0.13f;
-        // 3) avanti a sinistra fino a 180°, nella corsia opposta
-        var lanes = e.TravelLanes(-v.Dir);
-        float lane = lanes[0];
-        float yC = -lane, xC = xB + (yC - yB) * (0.887f / 0.46f);
-        if (yA > y0 - 0.3f || yB < yA + 0.3f || yC > yB - 0.2f) return false; // carreggiata troppo stretta
-        // Se l'inversione toccherebbe qualcosa (di solito l'auto davanti, ferma vicina) la si comincia più indietro,
-        // dopo una retromarcia dritta di k
-        float back = GapBehind(v, out _) - 0.6f;
-        foreach (float k in new[] { 0f, 1f, 2f, 3f })
-        {
-            if (k > 0f && k > back) break;
-            if ((v.S - StartS(e, v.Dir)) * v.Dir < 2f + k) break;
-            Vector2 start = P(-k, y0), a = P(xA - k, yA), b = P(xB - k, yB), cEnd = P(xC - k, yC);
-            float Reach(Vector2 p, Vector2 q) => MathF.Max(0.4f, Vector2.Distance(p, q) * 0.4f);
-            var moves = new List<Move>();
-            if (k > 0f) moves.Add(new Move(new Curve(v.Pos, -v.Heading, start, -d, k * 0.4f), true));
-            Vector2 from = k > 0f ? start : v.Pos, fromDir = k > 0f ? d : v.Heading;
-            moves.Add(new Move(new Curve(from, fromDir, a, H(70f), Reach(from, a)), false));
-            moves.Add(new Move(new Curve(a, -H(70f), b, -H(125f), Reach(a, b)), true));
-            moves.Add(new Move(new Curve(b, H(125f), cEnd, -d, Reach(b, cEnd)), false));
-            if (!moves.All(m => OnRoad(v, m.C, m.Rev) && PathClear(v, m.C, m.Rev))) continue;
-            float endS = v.S + v.Dir * (xC - k);
-            if (endS < 0f || endS > e.Length) continue;
-            StartMoves(v, moves, e, -v.Dir, lane, endS);
-            if (TrackOverlap) Console.WriteLine($"  {_elapsed:F1} s: auto {v.Id} fa inversione a tre punti{(k > 0f ? $" (dopo {k:F0} di retro)" : "")}");
-            return true;
-        }
-        return false;
-    }
-
-    /// <summary>Lungo la curva l'auto non tocca nessun veicolo fermo lì adesso (né del traffico né del giocatore)?</summary>
-    private bool PathClear(Vehicle v, Curve c, bool rev)
-    {
-        for (float s = 0.3f; s <= c.Length + 0.01f; s += 0.3f)
-        {
-            float t = MathF.Min(s, c.Length);
-            Vector2 h = c.Tangent(t) * (rev ? -1f : 1f);
-            if (DepthAgainst(BoxOf(v, c.At(t), MathF.Atan2(h.X, h.Y)), v, null) > 0.002f) return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// Il cambio di corsia verso <paramref name="shift"/> (come lo farebbe LaneSteer, avanzando) tocca qualche veicolo
-    /// prima di essersi spostati di lato? Si prova lungo la traiettoria, senza muovere l'auto.
-    /// </summary>
-    private bool LaneChangeClear(Vehicle v, float shift)
-    {
-        var (s0, sh0, ly0, st0) = (v.S, v.Shift, v.LaneYaw, v.ShiftTarget);
-        bool clear = true;
-        v.ShiftTarget = shift;
-        for (float run = 0f; run < 12f && v.Remaining > 0.5f; run += 0.25f)
-        {
-            v.S += v.Dir * 0.25f;
-            LaneSteer(v, 0.25f);
-            Vector2 heading = v.Edge.Tangent(v.S) * v.Dir;
-            heading = heading * MathF.Cos(v.LaneYaw) + RightOf(heading) * MathF.Sin(v.LaneYaw);
-            Vector2 pos = LanePoint(v.Edge, v.Dir, v.Lane + v.Shift, v.S) + v.Offset;
-            if (DepthAgainst(BoxOf(v, pos, MathF.Atan2(heading.X, heading.Y)), v, null) > 0.002f) { clear = false; break; }
-            if (MathF.Abs(v.ShiftTarget - v.Shift) < 0.05f && MathF.Abs(v.LaneYaw) < 0.05f) break; // di là, già dritta
-        }
-        (v.S, v.Shift, v.LaneYaw, v.ShiftTarget) = (s0, sh0, ly0, st0);
-        return clear;
-    }
-
-    private static void StartMoves(Vehicle v, List<Move> moves, RoadEdge edge, int dir, float lane, float s)
-    {
-        v.Moves = moves;
-        v.MoveIdx = 0;
-        v.BackD = 0f;
-        (v.EndEdge, v.EndDir, v.EndLane, v.EndS) = (edge, dir, lane, s);
-        // La manovra parte dalla posa vera: scostamenti e cambi di corsia sono ora parte di lei
-        v.Offset = Vector2.Zero;
-        v.YawOffset = v.LaneYaw = 0f;
-        v.Shift = v.ShiftTarget = 0f;
-    }
-
-    /// <summary>L'auto resta sulla strada (o nello slargo) per tutta la curva? (all'indietro: col muso al contrario)</summary>
-    private bool OnRoad(Vehicle v, Curve c, bool reverse)
-    {
-        if (_world == null) return true;
-        for (float s = 0f; s <= c.Length + 0.01f; s += 0.4f)
-        {
-            Vector2 p = c.At(MathF.Min(s, c.Length)), h = c.Tangent(MathF.Min(s, c.Length)) * (reverse ? -1f : 1f);
-            Vector2 f = h * v.HullOffset;
-            if (!_world.IsRoad(new Vector3(p.X + f.X, 0f, p.Y + f.Y)) || !_world.IsRoad(new Vector3(p.X - f.X, 0f, p.Y - f.Y)))
-                return false;
-        }
-        return true;
-    }
-
-    /// <summary>Arretra di <paramref name="d"/> lungo la traiettoria, se lì c'è posto (altrimenti non si muove).</summary>
-    private bool TryBack(Vehicle v, float d)
-    {
-        if (v.OffTrack) return Realign(v, d, reverse: true); // fuori traiettoria: dritta all'indietro, dove punta
-        var (s, turnD, turning, shift) = (v.S, v.TurnD, v.Turning, v.Shift);
-        if (v.Turning)
-        {
-            v.TurnD -= d;
-            if (v.TurnD < 0f)
-            {
-                // Uscita all'indietro dalla curva: si torna sul tratto d'arrivo
-                float rest = -v.TurnD;
-                v.TurnD = 0f;
-                v.Turning = false;
-                v.S = EndS(v.Edge, v.Dir) - v.Dir * rest;
-            }
-        }
-        else
-        {
-            v.S -= v.Dir * d;
-            v.Shift -= MathF.Sin(v.LaneYaw) * d; // a metà di un cambio di corsia si arretra dove punta il muso
-        }
-
-        Vector2 pos, heading;
-        if (v.Turning) { pos = v.Turn!.At(v.TurnD); heading = v.Turn.Tangent(v.TurnD); }
-        else
-        {
-            pos = LanePoint(v.Edge, v.Dir, v.Lane + v.Shift, v.S);
-            heading = v.Edge.Tangent(v.S) * v.Dir;
-            heading = heading * MathF.Cos(v.LaneYaw) + RightOf(heading) * MathF.Sin(v.LaneYaw);
-        }
-        pos += v.Offset;
-        float yaw = Noise.WrapAngle(MathF.Atan2(heading.X, heading.Y) + v.YawOffset);
-        bool ok = (v.Turning || (v.S - StartS(v.Edge, v.Dir)) * v.Dir > 0.5f) && Free(v, pos, yaw);
-        if (ok)
-        {
-            // Né sul personaggio né sui passanti
-            var box = BoxOf(v, pos, yaw);
-            foreach (var o in _obstacles)
-                if (o.Owner < -1 && box.CircleDepth(o.C, o.R, out _) > 0.002f) { ok = false; break; }
-        }
-        if (!ok) (v.S, v.TurnD, v.Turning, v.Shift) = (s, turnD, turning, shift);
-        return ok;
-    }
-
-    /// <summary>
-    /// Sul viale, bloccata da un ostacolo fermo: passa nell'altra corsia dello stesso senso, se lì davanti è libero
-    /// (scivolandoci di lato: la posizione non salta) e ripensa dove girare all'incrocio. False se non si può.
-    /// </summary>
-    private bool ChangeLane(Vehicle v)
-    {
-        if (v.Turning || v.Edge.Layout != RoadLayout.Avenue) return false;
-        var lanes = v.Edge.TravelLanes(v.Dir);
-        float? other = null;
-        foreach (float l in lanes) if (MathF.Abs(l - v.Lane) > 0.1f) { other = l; break; }
-        if (other is not { } lane) return false;
-        if (v.Remaining < ShiftRoom(lane - v.Lane - v.Shift)) return false; // non c'è strada per spostarsi prima dell'incrocio
-        var (oldLane, oldShift) = (v.Lane, v.Shift);
-        v.Lane = lane;
-        v.Shift = oldLane + oldShift - lane; // stessa posizione di prima: poi Shift torna a zero, verso la corsia nuova
-        var (next, nextDir, nextLane, turn, node, kind, turnSpeed) = (v.Next, v.NextDir, v.NextLane, v.Turn, v.TurnNode, v.Kind, v.TurnSpeed);
-        PlanNext(v); // la curva all'incrocio ora parte dalla corsia nuova
-        bool laneFree = FreeDistance(v, 4f, 0f, out _, out _) >= 2f;
-        if (!laneFree || !LaneChangeClear(v, 0f)) // il passaggio di lato non deve toccare nulla
-        {
-            (v.Lane, v.Shift) = (oldLane, oldShift);
-            (v.Next, v.NextDir, v.NextLane, v.Turn, v.TurnNode, v.Kind, v.TurnSpeed) = (next, nextDir, nextLane, turn, node, kind, turnSpeed);
-            // L'altra corsia è libera ma si è troppo vicini all'ostacolo per spostarsi: prima un po' di retro
-            return laneFree && MakeRoom(v);
-        }
-        v.Blocked = 0f;
-        return true;
-    }
-
-    /// <summary>Troppo vicina all'ostacolo per uscire di corsia senza toccarlo: un po' di retro, poi si riprova. False se dietro non c'è posto.</summary>
-    private bool MakeRoom(Vehicle v)
-    {
-        if (GapBehind(v, out _) < 1.5f) return false;
-        v.Backing = MakeRoomTime;
-        v.MakeRoom = true;
-        v.GiveWayTo = NoHit;
-        v.OvertakeTry = _elapsed + 1.5f;
-        return true;
-    }
-
-    /// <summary>
-    /// Sorpasso nella corsia di sinistra fino a superare <paramref name="target"/> (l'ostacolo, o l'auto del giocatore in
-    /// fondo alla coda): solo se c'è strada per farlo e rientrare prima dell'incrocio e se di là non c'è nessuno, né
-    /// fermo né in arrivo, per tutto il tratto del sorpasso. False se non si può.
-    /// </summary>
-    private bool TryOvertake(Vehicle v, Vector2 target)
-    {
-        if (!CanBypass(v)) return false;
-        float dist = Vector2.Dot(target - v.Pos, v.Heading);
-        if (dist < 0f || v.Remaining < dist + 3f + ShiftRoom(2f * v.Edge.LaneHalf)) return false;
-        if (!OppositeClear(v, dist + 10f)) return false;
-        if (!LaneChangeClear(v, -2f * v.Edge.LaneHalf)) return MakeRoom(v);
-        v.ShiftTarget = -2f * v.Edge.LaneHalf;
-        v.BypassAt = target;
-        v.Blocked = 0f;
-        Overtakes++;
-        return true;
-    }
-
-    /// <summary>
-    /// La corsia di sinistra è libera per <paramref name="length"/> davanti (e un po' dietro): nessun veicolo, né del
-    /// traffico né del giocatore, fermo o in movimento.
-    /// </summary>
-    private bool OppositeClear(Vehicle v, float length)
-    {
-        float far = 4f * v.Edge.LaneHalf + 1f;
-        bool In(Vector2 p, float reach)
-        {
-            float along = Vector2.Dot(p - v.Pos, v.Heading);
-            // Di lato rispetto alla propria corsia in quel punto (in curva la corsia gira: non rispetto al muso)
-            float s = Math.Clamp(v.S + v.Dir * along, 0f, v.Edge.Length);
-            float lat = Vector2.Dot(p - LanePoint(v.Edge, v.Dir, v.Lane, s), RightOf(v.Edge.Tangent(s) * v.Dir));
-            // chi arriva di fronte va visto prima: la sua strada si somma alla nostra
-            return along > -4f && along < length + reach && lat < -0.4f && lat > -far;
-        }
-        foreach (var o in _cars)
-            if (o != v && !o.Dead && In(o.Pos, Vector2.Dot(o.Heading, v.Heading) < -0.3f ? o.Speed * 4f : 0f)) return false;
-        foreach (var c in _owned)
-            if (In(new Vector2(c.Position.X, c.Position.Z), MathF.Abs(c.Speed) * 4f)) return false;
-        return true;
-    }
-
-    /// <summary>Si può passare nella corsia a sinistra? Solo sulle strade a doppio senso e sui viali, lontano dagli incroci.</summary>
-    private static bool CanBypass(Vehicle v) => // c'è strada per spostarsi di là e tornare prima dell'incrocio
-        !v.Turning && v.Remaining > 2f * ShiftRoom(2f * v.Edge.LaneHalf) && v.Edge.Layout is RoadLayout.TwoWay or RoadLayout.Avenue;
+    // ------------------------------------------------------------------ avanzare sulla traiettoria
 
     private void Advance(Vehicle v, float dist)
     {
@@ -1333,7 +972,6 @@ public sealed class Traffic : IDisposable
                 if (v.Next == null || v.Turn == null) { v.Dead = true; return; }
                 v.Turning = true;
                 v.TurnD = 0f;
-                v.Shift = v.ShiftTarget = v.LaneYaw = 0f;
             }
             else
             {
@@ -1358,7 +996,7 @@ public sealed class Traffic : IDisposable
     {
         // La parte dello spostamento lungo la marcia diventa strada fatta (o persa): chi è stato spinto avanti resta
         // avanti, senza tornare indietro in retromarcia; resta da recuperare solo lo scostamento di lato
-        if (v.Offset != Vector2.Zero) AbsorbAlong(v);
+        if (v.Offset != Vector2.Zero) Rebase(v, v.Pos, v.Yaw);
         if (v.Knock == Vector2.Zero && v.KnockSpin == 0f && !v.OffTrack) return;
         float k = v.Knock.Length();
         if (k > 0f)
@@ -1378,60 +1016,30 @@ public sealed class Traffic : IDisposable
         // Il rientro in traiettoria non è qui: lo fa Realign, guidando (mai scivolando di lato)
     }
 
-    /// <summary>
-    /// Cambio di corsia avanzando di <paramref name="dist"/>: il muso gira verso la corsia voluta (al massimo LaneMaxYaw,
-    /// e di LaneCurv per unità di strada) e l'auto si sposta di lato solo per questo, poi si raddrizza arrivando.
-    /// </summary>
-    private static void LaneSteer(Vehicle v, float dist)
-    {
-        if (dist <= 0f) return;
-        float side = v.ShiftTarget - v.Shift;
-        if (MathF.Abs(side) < 0.005f && MathF.Abs(v.LaneYaw) < 0.01f)
-        {
-            v.Shift = v.ShiftTarget;
-            v.LaneYaw = 0f;
-            return;
-        }
-        float target = Math.Clamp(side * 0.9f, -LaneMaxYaw, LaneMaxYaw);
-        v.LaneYaw = MoveTowards(v.LaneYaw, target, LaneCurv * dist);
-        v.Shift += MathF.Sin(v.LaneYaw) * dist;
-    }
-
     /// <summary>Direzione della traiettoria nel punto in cui è l'auto (sul tratto o nella curva dell'incrocio).</summary>
     private static Vector2 PathHeading(Vehicle v) => v.Turning ? v.Turn!.Tangent(v.TurnD) : v.Edge.Tangent(v.S) * v.Dir;
 
     /// <summary>
-    /// Rientro in traiettoria dopo un urto, guidando: avanza di <paramref name="dist"/> nella direzione del muso, che
-    /// sterza verso la traiettoria (raggio minimo come un'auto); se è girata troppo di traverso prima fa retro
-    /// raddrizzandosi. Con <paramref name="reverse"/> arretra dritta (per lasciar passare). False se lì non c'è posto.
+    /// Rientro in traiettoria (dopo un urto, o una manovra lasciata a metà), guidando: avanza di <paramref name="dist"/>
+    /// nella direzione del muso, che sterza verso la traiettoria (raggio minimo come un'auto); se è girata troppo di
+    /// traverso prima fa retro raddrizzandosi. False se lì non c'è posto.
     /// </summary>
-    private bool Realign(Vehicle v, float dist, bool reverse = false)
+    private bool Realign(Vehicle v, float dist)
     {
         const float curv = 0.6f; // rad per unità di strada: circa il raggio minimo di sterzata
-        if (v.LaneYaw != 0f)
-        {
-            // Urtata a metà di un cambio di corsia: il muso girato diventa parte della rotazione da recuperare
-            v.YawOffset += v.LaneYaw;
-            v.LaneYaw = 0f;
-            v.ShiftTarget = v.Shift;
-        }
         Vector2 path = PathHeading(v);
         float pathYaw = MathF.Atan2(path.X, path.Y);
         float lat = Vector2.Dot(v.Offset, RightOf(path));
-        bool back = reverse || MathF.Abs(v.YawOffset) > 1.2f;
-        float target = reverse ? v.YawOffset : back ? 0f : Math.Clamp(lat * 0.8f, -0.5f, 0.5f);
+        bool back = MathF.Abs(v.YawOffset) > 1.2f;
+        float target = back ? 0f : Math.Clamp(lat * 0.8f, -0.5f, 0.5f);
         float newOff = MoveTowards(v.YawOffset, target, curv * dist);
         float mid = pathYaw + 0.5f * (v.YawOffset + newOff);
         Vector2 step = new Vector2(MathF.Sin(mid), MathF.Cos(mid)) * (back ? -dist : dist);
         Vector2 pos = v.Pos + step;
         float yaw = pathYaw + newOff;
         if (!Free(v, pos, yaw) || PedestrianIn(BoxOf(v, pos, yaw))) return false;
-        v.YawOffset = newOff;
         // Lungo la traiettoria si avanza su di lei; il resto (di lato) resta nello scostamento
-        float along = Vector2.Dot(step, path);
-        v.Offset += step - path * along;
-        if (along > 0f) Advance(v, along);
-        else { v.Offset += path * along; AbsorbAlong(v); }
+        Rebase(v, pos, yaw);
         if (v.Offset.LengthSquared() < 0.02f * 0.02f && MathF.Abs(v.YawOffset) < 0.02f)
         {
             v.Offset = Vector2.Zero;
@@ -1440,27 +1048,7 @@ public sealed class Traffic : IDisposable
         return true;
     }
 
-    /// <summary>Sposta nella traiettoria (S sul tratto, o la distanza nella curva) la parte dello scostamento lungo la marcia.</summary>
-    private static void AbsorbAlong(Vehicle v)
-    {
-        if (v.Turning)
-        {
-            Vector2 t = v.Turn!.Tangent(v.TurnD);
-            float along = Vector2.Dot(v.Offset, t);
-            float to = Math.Clamp(v.TurnD + along, 0f, v.Turn.Length);
-            v.Offset -= t * (to - v.TurnD);
-            v.TurnD = to;
-        }
-        else
-        {
-            Vector2 t = v.Edge.Tangent(v.S) * v.Dir;
-            float along = Vector2.Dot(v.Offset, t);
-            float lo = MathF.Min(StartS(v.Edge, v.Dir), EndS(v.Edge, v.Dir)), hi = MathF.Max(StartS(v.Edge, v.Dir), EndS(v.Edge, v.Dir));
-            float to = Math.Clamp(v.S + v.Dir * along, lo, hi);
-            v.Offset -= t * ((to - v.S) * v.Dir);
-            v.S = to;
-        }
-    }
+    // ------------------------------------------------------------------ ingombri
 
     /// <summary>Il rettangolo del veicolo in una posa.</summary>
     private static VehicleBox BoxOf(Vehicle v, Vector2 pos, float yaw) =>
@@ -1472,11 +1060,11 @@ public sealed class Traffic : IDisposable
     /// Quanto il rettangolo entra negli altri veicoli (traffico e auto del giocatore), esclusi quelli indicati: la
     /// sovrapposizione più profonda, 0 se non ne tocca nessuno.
     /// </summary>
-    private float DepthAgainst(in VehicleBox box, Vehicle? skipV, Car? skipC, bool traffic = true)
+    private float DepthAgainst(in VehicleBox box, Vehicle? skipV, Car? skipC)
     {
         float worst = 0f;
         foreach (var o in _cars)
-            if (traffic && o != skipV && !o.Dead && VehicleBox.Overlap(box, BoxOf(o), out _, out float d)) worst = MathF.Max(worst, d);
+            if (o != skipV && !o.Dead && VehicleBox.Overlap(box, BoxOf(o), out _, out float d)) worst = MathF.Max(worst, d);
         foreach (var c in _owned)
             if (c != skipC && VehicleBox.Overlap(box, c.Box, out _, out float d)) worst = MathF.Max(worst, d);
         return worst;
@@ -1512,21 +1100,18 @@ public sealed class Traffic : IDisposable
     private bool StepBlocked(Vehicle v, float dist)
     {
         if (dist <= 0f) return false;
-        // Dove sarà davvero: anche lo spostamento di lato e il muso girato di un cambio di corsia in corso
-        float shift = v.Turning ? v.Shift : v.Shift + MathF.Sin(v.LaneYaw) * dist, laneYaw = v.Turning ? 0f : v.LaneYaw;
-        Vector2 a = PathPoint(v, dist - 0.3f, shift), b = PathPoint(v, dist + 0.3f, shift);
+        Vector2 a = PathPoint(v, dist - 0.3f), b = PathPoint(v, dist + 0.3f);
         Vector2 heading = b - a;
         heading = heading.LengthSquared() > 1e-6f ? Vector2.Normalize(heading) : v.Heading;
-        float yaw = Noise.WrapAngle(MathF.Atan2(heading.X, heading.Y) - laneYaw + v.YawOffset); // muso a destra = yaw minore
-        Vector2 pos = PathPoint(v, dist, shift) + v.Offset;
+        float yaw = Noise.WrapAngle(MathF.Atan2(heading.X, heading.Y) + v.YawOffset);
+        Vector2 pos = PathPoint(v, dist) + v.Offset;
         var now = BoxOf(v);
         var next = BoxOf(v, pos, yaw);
-        // Chi si sblocca passando attraverso (incastro senza uscita) ignora le altre auto del traffico, non il giocatore
-        float before = DepthAgainst(now, v, null, v.Ghost <= 0f), after = DepthAgainst(next, v, null, v.Ghost <= 0f);
+        float before = DepthAgainst(now, v, null), after = DepthAgainst(next, v, null);
         if (after > 0.002f && after >= before - 1e-4f)
         {
             // Contro chi si urterebbe: l'auto del traffico più dentro (NoHit se è un'auto del giocatore)
-            v.TouchId = v.Ghost <= 0f ? BlockerOf(next, v) : NoHit;
+            v.TouchId = BlockerOf(next, v);
             return true;
         }
         // Passanti e personaggio: cerchi
@@ -1653,11 +1238,8 @@ public sealed class Traffic : IDisposable
         }
         else
         {
-            pos = LanePoint(v.Edge, v.Dir, v.Lane + v.Shift, v.S);
+            pos = LanePoint(v.Edge, v.Dir, v.Lane, v.S);
             heading = v.Edge.Tangent(v.S) * v.Dir;
-            // Cambiando corsia il muso è girato verso dove va (è lui che fa spostare l'auto di lato)
-            if (v.LaneYaw != 0f)
-                heading = heading * MathF.Cos(v.LaneYaw) + RightOf(heading) * MathF.Sin(v.LaneYaw);
         }
         // Dopo un urto: spostato e ruotato rispetto alla traiettoria
         pos += v.Offset;
@@ -1665,14 +1247,19 @@ public sealed class Traffic : IDisposable
         heading = new Vector2(MathF.Sin(yaw), MathF.Cos(yaw));
         if (v.Placed && dt > 0f)
         {
-            float yawRate = Noise.WrapAngle(yaw - v.Yaw) / dt;
-            float steer = v.Speed > 0.2f ? MathF.Atan(-yawRate * WheelBase / v.Speed) : v.Steer;
-            v.Steer = Noise.Lerp(v.Steer, Math.Clamp(steer, -0.6f, 0.6f), Noise.Damp(8f, dt));
+            // Ruote dal movimento vero, come l'auto del giocatore (rotazione = strada fatta × tan(sterzo) / passo):
+            // strada fatta col segno (negativa in retro), così in retromarcia le ruote girano dalla parte giusta
+            float ds = Vector2.Dot(pos - v.Pos, heading);
+            if (MathF.Abs(ds) > 1e-3f)
+            {
+                float steer = MathF.Atan(Noise.WrapAngle(yaw - v.Yaw) / ds * WheelBase);
+                v.Steer = Noise.Lerp(v.Steer, Math.Clamp(steer, -SteerMax, SteerMax), Noise.Damp(8f, dt));
+            }
+            v.Spin += ds / (CarModel.WheelRadius * Scale);
         }
         v.Pos = pos;
         v.Heading = heading;
         v.Yaw = yaw;
-        v.Spin += v.Speed * dt / (CarModel.WheelRadius * Scale);
 
         var p3 = new Vector3(pos.X, 0f, pos.Y);
         float ground = world.GroundHeight(p3);
@@ -1793,7 +1380,7 @@ public sealed class Traffic : IDisposable
         var v = _cars.Where(c => !c.Turning && c.Remaining > ahead + room && (room <= 2f || c.Edge.Layout == RoadLayout.TwoWay))
                      .MinBy(c => Vector2.DistanceSquared(c.Pos, new Vector2(near.X, near.Z)));
         if (v == null) return null;
-        Vector2 p = PathPoint(v, ahead, 0f), h = PathPoint(v, ahead + 0.3f, 0f) - PathPoint(v, ahead - 0.3f, 0f);
+        Vector2 p = PathPoint(v, ahead), h = PathPoint(v, ahead + 0.3f) - PathPoint(v, ahead - 0.3f);
         Console.WriteLine($"Test: strada sbarrata all'auto {v.Id} ({v.Edge.Layout}, a {v.Remaining - ahead:F1} dall'incrocio)");
         return (new Vector3(p.X, 0f, p.Y), MathF.Atan2(h.X, h.Y));
     }
@@ -1808,13 +1395,11 @@ public sealed class Traffic : IDisposable
     public string Status()
     {
         int stopped = _cars.Count(v => v.Speed < 0.1f), turning = _cars.Count(v => v.Turning);
-        int bypass = _cars.Count(v => v.ShiftTarget != 0f), ghost = _cars.Count(v => v.Ghost > 0f);
         int light = _cars.Count(v => v.AtLight && v.Speed < 0.1f), queued = _cars.Count(v => v.Queued);
         int yields = _cars.Count(v => v.Yield);
         return $"traffico: {_cars.Count} auto, {stopped} ferme ({light} al rosso, {yields} danno precedenza, {queued} in coda), "
-               + $"{turning} negli incroci, "
-               + $"{bypass} aggirano, {_cars.Count(v => v.Backing > 0f)} in retro per sbloccarsi, {ghost} passano attraverso, "
-               + $"{Backs} retro, {UTurns} inversioni, {Overtakes} sorpassi e {Ghosts} attraversamenti finora, ferma da più tempo {Worst()}, record {LongestBlock:F1} s, "
+               + $"{turning} negli incroci, {_cars.Count(v => v.Moves != null)} si liberano, {Unsticks} manovre per liberarsi finora, "
+               + $"ferma da più tempo {Worst()}, record {LongestBlock:F1} s, "
                + $"ferma dietro al giocatore a {(MinStopGap < 1e9f ? MinStopGap.ToString("F2") : "-")}, "
                + $"scivolata di lato massima {WorstSlide:F2}/s [{SlideWho}], rotazione da ferma {WorstSpin:F2} rad/s [{SpinWho}], "
                + $"sovrapposizione massima {WorstOverlap:F3}"
