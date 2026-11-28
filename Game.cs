@@ -111,6 +111,7 @@ public sealed partial class Game : IDisposable
     private Mesh[] _signalLit = [];   // lente accesa del semaforo: rossa, gialla, verde (vedi TrafficLights.Light)
     private SkidMarks _skids = null!;
     private EngineSound? _engine;
+    private bool _paused;
     private readonly IsoCamera _camera = new();
 
     private readonly List<DrawItem> _opaque = new();
@@ -142,7 +143,9 @@ public sealed partial class Game : IDisposable
         SetupGamepads();
         _keyboard.KeyDown += (_, key, _) =>
         {
-            if (key == Key.Escape) _window.Close();
+            // Esc mette in pausa (e libera il mouse); in pausa Esc esce, un altro tasto o un clic riprende
+            if (key == Key.Escape) { if (_paused) _window.Close(); else _paused = true; return; }
+            if (_paused) { _paused = false; return; }
             // La visuale cambia solo con questi tasti e resta quella scelta
             // Tasti: E sali/scendi, F fari, H clacson (vedi sotto), V visuale, Shift corsa, Ctrl passo lento, spazio salto
             if (key is Key.Number1 or Key.Keypad1) _farView = false;
@@ -167,6 +170,7 @@ public sealed partial class Game : IDisposable
                 Vector2 delta = pos - _lastMouse;
                 _lastMouse = pos;
                 if (_mouseSkip) { _mouseSkip = false; return; } // appena catturato/liberato il puntatore salta
+                if (_paused) return; // in pausa il mouse non muove niente
                 if (_mouseCaptured)
                 {
                     // A piedi (e in treno) il mouse gira la visuale, senza tenere premuto niente
@@ -182,6 +186,7 @@ public sealed partial class Game : IDisposable
             };
             mouse.MouseDown += (m, button) =>
             {
+                if (_paused) { if (button == MouseButton.Left) _paused = false; return; }
                 if (button == MouseButton.Left && _bigMap) MapClick(m.Position); // sulla mappa: punto da seguire
                 if (button != MouseButton.Right) return;
                 _rightHeld = true;
@@ -368,6 +373,14 @@ public sealed partial class Game : IDisposable
     {
         _prof.Restart();
         float dt = (float)Math.Min(deltaTime, 0.05);
+        if (_paused)
+        {
+            // In pausa il mondo è fermo: il mouse è libero e il motore tace
+            UpdateMouseCapture();
+            if (_engine != null) _engine.Horn = false;
+            _engine?.Update(dt, 0f, 0f, running: false);
+            return;
+        }
         _time += dt;
 
         // Rotazione della visuale lontana
@@ -1026,6 +1039,7 @@ public sealed partial class Game : IDisposable
         if (_mapReveal > 0f) DrawBigMap(size);
         Mark("scena: personaggio e mappa");
         DrawCompass(size);
+        if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
         ProfileReport(deltaTime);
@@ -1380,6 +1394,19 @@ public sealed partial class Game : IDisposable
         return _mouseSteer;
     }
 
+    /// <summary>In pausa: lo schermo velato di scuro e il simbolo della pausa al centro.</summary>
+    private void DrawPause(Vector2D<int> size)
+    {
+        Vector2 s = new(size.X, size.Y), c = s * 0.5f;
+        _hud.Quad(Vector2.Zero, new(s.X, 0f), s, new(0f, s.Y), new Vector4(0f, 0f, 0f, 0.45f));
+        float k = MathF.Min(s.X, s.Y) / 900f;
+        _hud.Disc(c, 70f * k, 40, new Vector4(0f, 0f, 0f, 0.5f));
+        foreach (float x in new[] { -16f, 16f })
+            _hud.Quad(c + new Vector2(x - 9f, -28f) * k, c + new Vector2(x + 9f, -28f) * k,
+                c + new Vector2(x + 9f, 28f) * k, c + new Vector2(x - 9f, 28f) * k, new Vector4(1f, 1f, 1f, 0.95f));
+        _hud.Flush(size.X, size.Y);
+    }
+
     /// <summary>
     /// Con la visuale da vicino il puntatore è catturato: a piedi e in treno il mouse gira la visuale, in auto sterza.
     /// Si libera con la mappa aperta (per cliccarci), nella visuale lontana e se la finestra non è attiva.
@@ -1387,7 +1414,7 @@ public sealed partial class Game : IDisposable
     private void UpdateMouseCapture()
     {
         // (nelle prove automatiche con gli screenshot il puntatore resta libero)
-        bool want = !_farView && !_bigMap && _window.IsVisible && _debug.Shots.Count == 0;
+        bool want = !_paused && !_farView && !_bigMap && _window.IsVisible && _debug.Shots.Count == 0;
         if (want == _mouseCaptured) return;
         _mouseCaptured = want;
         _mouseSkip = true;
