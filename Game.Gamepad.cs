@@ -19,7 +19,8 @@ namespace Roads;
 ///   levetta destra     gira la visuale (a piedi, in treno, nella visuale lontana)
 ///   croce su / giù     visuale più vicina / più lontana
 ///   SHARE              visuale da dietro / lontana
-///   OPTIONS            mappa dell'isola
+///   OPTIONS            pausa (in pausa: esci; un altro tasto riprende)
+///   PS                 mappa dell'isola
 /// </code>
 /// Il controller si può collegare anche a gioco avviato.
 /// </summary>
@@ -54,12 +55,15 @@ public sealed partial class Game
 
     private void OnPadButton(ButtonName b)
     {
+        // OPTIONS come Esc: pausa; in pausa esce, un altro tasto riprende
+        if (_paused) { if (b == ButtonName.Start) _window.Close(); else _paused = false; return; }
         switch (b)
         {
             case ButtonName.Y: ToggleOnFoot(); break;                                   // △
             case ButtonName.X when _onFoot: _jumpQueued = true; break;                  // □ a piedi: salto
             case ButtonName.DPadRight when !_onFoot: _player.Headlights = !_player.Headlights; break; // croce destra
-            case ButtonName.Start: _bigMap = !_bigMap; break;                           // OPTIONS
+            case ButtonName.Start: _paused = true; break;                               // OPTIONS
+            case ButtonName.Home: _bigMap = !_bigMap; break;                            // PS
             case ButtonName.Back: _farView = !_farView; break;                          // SHARE
             case ButtonName.DPadLeft:                                                   // croce sinistra
                 _kid.CycleCharacter(1);

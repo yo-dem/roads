@@ -63,7 +63,7 @@ public sealed class Car : IDisposable
     private const float UTurnExitSpeed = 2.5f;       // a fine giro riparte già con questa velocità nel nuovo senso
 
     // Bloccaggio delle ruote: insistendo sul freno in corsa tutte e quattro le ruote si bloccano e l'auto striscia
-    // dritta inchiodando. Fermata col freno ancora premuto resta ferma: per la retro si lascia e si ripreme.
+    // dritta inchiodando. Fermata col freno ancora premuto, dopo un attimo entra la retro.
     private const float BrakeLockTime = 0.3f;        // s di freno tenuto premuto prima del bloccaggio
     private const float BrakeLocked = 19f;           // unità/s²: inchiodata, ancora più decisa della frenata
     private const float LockedSteer = 0.12f;         // quota di sterzo che resta a ruote bloccate
@@ -134,7 +134,9 @@ public sealed class Car : IDisposable
     private DriftLine? _line;
     private Vector3 _lineOffset;
     private float _brakeHold, _steerLatch;
-    private bool _brakeToStop; // il freno premuto ora ha fermato l'auto: niente retro finché non lo si lascia
+    private bool _brakeToStop; // il freno premuto sta fermando l'auto: niente retro finché non è del tutto ferma
+    private float _stopHold;   // da quanto è ferma col freno premuto
+    private const float ReverseDelay = 0.25f; // s da fermi, freno premuto, prima che entri la retro
 
     /// <summary>Ruote bloccate per la frenata insistita: l'auto striscia dritta e quasi non sterza.</summary>
     public bool WheelsLocked { get; private set; }
@@ -469,9 +471,10 @@ public sealed class Car : IDisposable
         }
         else if (_gasIn < -0.1f)
         {
-            // Prima frena; la retro solo con una nuova pressione da fermi (tenendo premuto dopo la frenata si resta fermi)
-            if (_speed > 0.3f) _brakeToStop = true;
-            wantSpeed = _speed > 0.3f || _brakeToStop ? 0f : -ReverseSpeed;
+            // Prima frena; a veicolo del tutto fermo, tenendo premuto, entra da sola la retro
+            if (_speed > 0.3f) { _brakeToStop = true; _stopHold = 0f; }
+            if (_brakeToStop && MathF.Abs(_speed) < 0.05f && (_stopHold += dt) >= ReverseDelay) _brakeToStop = false;
+            wantSpeed = _speed > 0.05f || _brakeToStop ? 0f : -ReverseSpeed;
         }
         else coasting = true; // senza gas l'auto rallenta da sola, senza accendere gli stop
         if (_gasIn >= -0.1f) _brakeToStop = false;
