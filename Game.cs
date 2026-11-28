@@ -42,6 +42,7 @@ public sealed class DebugOptions
     public bool HitTest;           // l'auto parte puntata contro il passante più vicino (test)
     public bool StealTest;         // scende e ruba un'auto del traffico (test)
     public bool RamTraffic;        // l'auto parte di fianco a un'auto del traffico, puntata contro (test)
+    public float? RearEnd;         // l'auto parte 6 unità dietro un'auto del traffico ferma, spostata di lato di tanto (test)
     public bool Barricade;         // l'auto del giocatore si ferma davanti a un'auto del traffico, nella sua corsia (test)
     public float BarricadeRoom = 2f; // con --sbarra-rettilineo: strada che deve restare dopo (per provare i sorpassi)
     public float Shove;            // istante in cui l'auto del traffico seguita riceve una spinta di lato (test)
@@ -525,6 +526,16 @@ public sealed partial class Game : IDisposable
             Console.WriteLine($"Test: auto di traverso davanti a un'auto del traffico in {at.X:F1}, {at.Z:F1}");
         }
 
+        if (_debug.RearEnd is { } offset && _time > 0.3f && !_onFoot && _traffic?.Followed(_player.Position) is { } rear)
+        {
+            // Test: l'auto 6 unità dietro a quella del traffico (ferma), parallela, spostata di lato di 'offset'
+            _debug.RearEnd = null;
+            _traffic.FreezeFollowed();
+            Vector3 fwd = new(MathF.Sin(rear.Yaw), 0f, MathF.Cos(rear.Yaw)), side = new(fwd.Z, 0f, -fwd.X);
+            Vector3 origin = rear.Pos - fwd * 6f + side * offset;
+            _player.Place(origin with { Y = _world.GroundHeight(origin) }, rear.Yaw);
+            Console.WriteLine($"Test: auto dietro a un'auto del traffico in {rear.Pos.X:F1}, {rear.Pos.Z:F1}, di lato {offset:F1}");
+        }
         if (_debug.RamTraffic && _time > 0.3f && !_onFoot && _traffic?.Followed(_player.Position) is { } victim)
         {
             // Test: l'auto a 7 unità di fianco a quella del traffico, puntata contro di lei (anticipandone la marcia)

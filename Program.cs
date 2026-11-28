@@ -35,6 +35,7 @@ public static class Program
     ///   --investi                 l'auto parte puntata contro il passante più vicino (test)
     ///   --ruba                    scende, si mette accanto a un'auto del traffico ferma e la ruba con E (test)
     ///   --sperona                 l'auto parte di fianco all'auto del traffico più vicina, puntata contro (test degli urti)
+    ///   --tampona lato            l'auto parte dietro all'auto del traffico più vicina (ferma), spostata di lato (test di urti e spinte)
     ///   --carrozzeria nome        il traffico ha solo questa carrozzeria: hatch, wagon, sport, tractor (test)
     ///   --segui-traffico          la camera segue l'auto del traffico più vicina alla partenza (test)
     ///   --palo                    l'auto parte sulla strada a 10 unità dal palo abbattibile più vicino, puntata contro
@@ -162,6 +163,9 @@ public static class Program
                     break;
                 case "--intralcio":
                     d.Obstruct = true;
+                    break;
+                case "--tampona" when i + 1 < args.Length:
+                    d.RearEnd = float.Parse(args[++i], inv);
                     break;
                 case "--sperona":
                     d.RamTraffic = true;

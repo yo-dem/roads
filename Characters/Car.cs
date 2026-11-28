@@ -206,6 +206,7 @@ public sealed class Car : IDisposable
         Yaw = _travelYaw = yaw;
         _speed = 0f;
         _knock = Vector3.Zero;
+        _hitSpin = 0f;
     }
 
     /// <summary>Carrozzeria e colore (l'auto di partenza è l'utilitaria rossa; rubandone una si prende la sua).</summary>
@@ -285,6 +286,28 @@ public sealed class Car : IDisposable
     private Vector3 _knock;
     private float _stun; // dopo un urto, per un attimo il gas non spinge (altrimenti rimanderebbe subito l'auto contro il muro)
 
+    // Rotazione negli urti: un colpo lontano dal centro (uno spigolo del muso, la coda) fa girare l'auto su se stessa,
+    // momento dell'impulso sul momento d'inerzia; un frontale pieno resta dritto. La rotazione si smorza da sola
+    // (gomme che strisciano) e intanto l'aderenza cala, così l'auto gira davvero invece di cambiare strada.
+    private const float SpinGain = 0.55f;          // quota del momento che diventa rotazione (il resto va in attrito)
+    private const float SpinMax = 5f;              // rad/s
+    private const float SpinFriction = 3.5f;       // rad/s²
+    private const float SpinDamp = 1.2f;           // 1/s: più gira, più si frena
+    private float _hitSpin;
+    private static float Inertia => CarMass * ((2f * (HullOffset + HullRadius)) * (2f * (HullOffset + HullRadius)) + 4f * HullRadius * HullRadius) / 12f;
+
+    /// <summary>Un impulso (massa × velocità, sul piano) ricevuto nel punto <paramref name="at"/>: ne viene la rotazione.</summary>
+    private void SpinFrom(Vector2 at, Vector2 impulse)
+    {
+        Vector2 arm = at - new Vector2(Position.X, Position.Z);
+        float torque = arm.X * impulse.Y - arm.Y * impulse.X;
+        float add = -torque / Inertia * SpinGain;
+        if (MathF.Abs(add) < 0.15f) return;
+        _hitSpin = Math.Clamp(_hitSpin + add, -SpinMax, SpinMax);
+        // Girando su se stessa l'auto non tiene la strada: l'aderenza cala in proporzione e poi torna piano
+        _grip = MathF.Min(_grip, Noise.Lerp(GripFull, GripDrift, Math.Clamp(MathF.Abs(_hitSpin) / 2.5f, 0f, 1f)));
+    }
+
     /// <summary>Il cerchio della carrozzeria in <paramref name="c"/> sta su terreno libero?</summary>
     private static bool Free(WorldMap world, Vector3 c) =>
         world.IsWalkable(c, HullRadius) && !Railway.Current.OnPlatform(new Vector2(c.X, c.Z), HullRadius);
@@ -329,6 +352,16 @@ public sealed class Car : IDisposable
         _stun = Math.Clamp(impact * 0.05f, 0.15f, 0.5f);
         // Del rimbalzo precedente resta solo la parte lungo il muro; quella nuova è proporzionale all'impatto
         _knock = _knock - n * Vector3.Dot(_knock, n) + n * MathF.Min(impact * BounceRestitution, BounceMax);
+        // Il colpo arriva nel cerchio che tocca: preso di spigolo fa girare l'auto
+        Vector3 f = Dir(yaw) * HullOffset, at = Vector3.Zero;
+        int touching = 0;
+        foreach (var c in new[] { tried + f, tried - f })
+            if (!Free(world, c)) { at += c - n * HullRadius; touching++; }
+        if (touching > 0)
+        {
+            at = at / touching - (tried - Position); // riportato sulla posa attuale
+            SpinFrom(new Vector2(at.X, at.Z), new Vector2(n.X, n.Z) * (impact * (1f + BounceRestitution) * CarMass));
+        }
         fx.Dust(Position - n * (HullOffset + HullRadius) * 0.8f + new Vector3(0f, 0.3f, 0f), impact > 6f ? 5 : 3);
         return true;
     }
@@ -343,15 +376,19 @@ public sealed class Car : IDisposable
         Vector3 where = default;
         foreach (var c in new[] { next + f, next - f })
         {
+            Vector2 before = velocity;
             float hit = world.PushMovables(c, HullRadius, ref velocity, CarMass, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
+            if (hit > 0f) SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass);
         }
         // Gli altri veicoli (traffico e auto parcheggiate): si spostano o rimbalzano secondo la loro massa (un trattore
         // quasi non si muove); l'urto si calcola tra i rettangoli veri delle carrozzerie
         if (Traffic.Current is { } traffic)
         {
+            Vector2 before = velocity;
             float hit = traffic.PushBox(this, BoxAt(next, newYaw), ref velocity, CarMass, world, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
+            if (hit > 0f) SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass);
             // Come contro un muro: per un attimo il gas non spinge, altrimenti annullerebbe subito il rimbalzo
             if (hit > BounceMinImpact) _stun = MathF.Max(_stun, Math.Clamp(hit * 0.07f, 0.25f, 0.7f));
         }
@@ -582,7 +619,7 @@ public sealed class Car : IDisposable
             // Senza aderenza la rotazione in più ha un tetto: si va di traverso senza girarsi su se stessi
             float yawCap = MathF.Max(MathF.Abs(gripYawRate), DriftYawMax);
             yawRate = Math.Clamp(yawRate, -yawCap, yawCap);
-            newYaw = Noise.WrapAngle(Yaw + yawRate * dt);
+            newYaw = Noise.WrapAngle(Yaw + (yawRate + _hitSpin) * dt); // più la rotazione dell'urto
             // La direzione di marcia insegue il muso con la rapidità data dall'aderenza
             _travelYaw = Noise.WrapAngle(_travelYaw + Noise.WrapAngle(newYaw - _travelYaw) * (1f - MathF.Exp(-_grip * dt)));
             // Traverso massimo: oltre, la marcia viene trascinata dal muso
@@ -597,6 +634,13 @@ public sealed class Car : IDisposable
         step = PushObstacles(world, fx, step, newYaw, dt);
         Vector3 from = Position;
         float moved = step.LengthSquared() > 0f ? Move(world, step, newYaw) : 0f;
+        if (step.LengthSquared() <= 0f && newYaw != Yaw && Fits(world, Position, newYaw)) Yaw = newYaw; // gira da ferma
+        // Rotazione dell'urto: si smorza; se la carrozzeria non ha potuto girare (contro un muro) finisce lì
+        if (_hitSpin != 0f)
+        {
+            if (MathF.Abs(Noise.WrapAngle(Yaw - newYaw)) > 1e-4f) _hitSpin = 0f;
+            _hitSpin = MoveTowards(_hitSpin * MathF.Exp(-SpinDamp * dt), 0f, SpinFriction * dt);
+        }
         _yawRate = Noise.Lerp(_yawRate, yawRate, Noise.Damp(10f, dt));
 
         // Urti: la velocità diventa quella davvero percorsa. Contro un albero preso in pieno si azzera; strisciando
