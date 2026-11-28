@@ -273,7 +273,7 @@ public sealed partial class Game : IDisposable
         _particles = new Particles(_gl);
         _trains = new Trains(_gl, Railway.Current);
         _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic, TrackOverlap = _debug.Shots.Count > 0,
-                                     Reckless = _debug.Reckless, Impatient = _debug.Obstruct };
+                                     Reckless = _debug.Reckless };
         _peds = new Pedestrians(_gl);
         // Lenti accese dei semafori (una mesh per colore), appena davanti a quelle spente del cassonetto
         Vector3[] litColor = [new(1f, 0.16f, 0.1f), new(1f, 0.72f, 0.08f), new(0.2f, 1f, 0.45f)];
@@ -596,7 +596,7 @@ public sealed partial class Game : IDisposable
         _owned.AddRange(_parked);
         // I passanti non attraversano le auto del giocatore; le auto del traffico si fermano per loro
         _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: _onFoot ? null : _player, makeWay: _traffic?.MakeWay);
-        _traffic?.Update(dt, _time, _world, _particles, _owned, _onFoot ? null : _player,
+        _traffic?.Update(dt, _time, _world, _owned,
                          _onFoot && !_onTrain && !_kid.Hidden ? _kid.Position : null, ActivePos, _peds?.Positions);
         Mark("traffico+passanti");
         Zone? spawned = _world.Update(dt, ActivePos);
@@ -1247,7 +1247,6 @@ public sealed partial class Game : IDisposable
         Car? bestCar = null;
         foreach (var car in _parked.Prepend(_player))
         {
-            if (car.Puppet) continue; // la sta spostando un autista spazientito: si aspetta che scenda
             foreach (float side in new[] { 1f, -1f })
             {
                 float d = Vector2.Distance(new(_kid.Position.X, _kid.Position.Z), new(car.DoorPoint(side).X, car.DoorPoint(side).Z));
