@@ -543,7 +543,7 @@ public sealed class Traffic : IDisposable
                     return d;
                 }
             }
-            if (trains != null && d % 1f == 0f && trains.Blocks(front, v.HullRadius + 0.3f)) { train = true; return d; }
+            if (trains != null && d % 1f == 0f && trains.Blocks(front, v.HullRadius + 0.3f, signal: true)) { train = true; return d; }
         }
         return look;
     }

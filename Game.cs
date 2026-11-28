@@ -44,6 +44,7 @@ public sealed class DebugOptions
     public bool RamTraffic;        // l'auto parte di fianco a un'auto del traffico, puntata contro (test)
     public float? RearEnd;         // l'auto parte 6 unità dietro un'auto del traffico fermata, spostata di lato di tanto (test)
     public float RearEndRelease = float.MaxValue; // e quando l'auto fermata riparte
+    public bool Gates;             // il passaggio a livello più vicino si chiude e l'auto parte davanti alle sbarre (test)
     public bool Barricade;         // l'auto del giocatore si ferma davanti a un'auto del traffico, nella sua corsia (test)
     public float BarricadeRoom = 2f; // con --sbarra-rettilineo: strada che deve restare dopo (per provare i sorpassi)
     public float Shove;            // istante in cui l'auto del traffico seguita riceve una spinta di lato (test)
@@ -537,6 +538,20 @@ public sealed partial class Game : IDisposable
             _player.Place(origin with { Y = _world.GroundHeight(origin) }, rear.Yaw);
             Console.WriteLine($"Test: auto dietro a un'auto del traffico in {rear.Pos.X:F1}, {rear.Pos.Z:F1}, di lato {offset:F1}");
         }
+        if (_debug.Gates && _time > 0.3f && !_onFoot && _trains?.CloseNearest(new Vector2(_player.Position.X, _player.Position.Z), 40f, out var roadDir) is { } gate)
+        {
+            // Test: il passaggio a livello più vicino si chiude e l'auto parte 12 unità prima, puntata contro le sbarre
+            _debug.Gates = false;
+            foreach (float k in new[] { 1f, -1f })
+            {
+                Vector2 o = gate - roadDir * (12f * k);
+                var p = new Vector3(o.X, 0f, o.Y);
+                if (!_world.IsRoad(p)) continue;
+                _player.Place(p with { Y = _world.GroundHeight(p) }, MathF.Atan2(gate.X - o.X, gate.Y - o.Y));
+                Console.WriteLine($"Test: passaggio a livello chiuso in {gate.X:F1}, {gate.Y:F1}");
+                break;
+            }
+        }
         if (_time > _debug.RearEndRelease) { _debug.RearEndRelease = float.MaxValue; _traffic?.ReleaseFollowed(); }
         if (_debug.RamTraffic && _time > 0.3f && !_onFoot && _traffic?.Followed(_player.Position) is { } victim)
         {
@@ -606,7 +621,7 @@ public sealed partial class Game : IDisposable
             _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
         // Il treno avanza; se finisce addosso all'auto o al personaggio li sposta di lato
-        _trains?.Update(dt);
+        _trains?.Update(dt, new Vector2(ActivePos.X, ActivePos.Z));
         if (_trains != null)
         {
             _trains.PushOut(ref _player.Position, 1.05f);

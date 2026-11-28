@@ -174,6 +174,16 @@ public sealed class Trains : IDisposable
     private readonly bool[] _closed;
     private float _time;
 
+    // Sbarre abbattibili: prese con l'auto abbastanza forte si spezzano e volano via (come i pali). Tornano buone
+    // dopo un po', ma solo quando il giocatore si è allontanato (non ricompaiono sotto gli occhi).
+    private const float ArmBreakSpeed = 2f;   // u/s: sotto, l'auto si ferma contro la sbarra
+    private const float ArmRegrow = 25f;      // s prima che una sbarra rotta torni
+    private const float ArmRegrowAway = 45f;  // e il giocatore dev'essere almeno a questa distanza
+    private const float ArmFlyTime = 1.3f;
+    private readonly float[] _brokenAt;       // per sbarra (passaggio × 2): quando si è rotta, NaN se intera
+    private readonly float[] _forceClosed;    // test: passaggio chiuso fino a questo istante
+    private readonly List<(Vector3 Pos, Vector3 Vel, float Yaw, float Len, Vector3 Axis, float Spin, float Age)> _flyingArms = new();
+
     private static readonly float[] Lengths = [LocoLength, CarLength, CarLength];
     private static float TrainLength => LocoLength + 2f * (CarLength + Gap);
 
@@ -182,6 +192,8 @@ public sealed class Trains : IDisposable
         _rail = rail;
         _armAngle = Enumerable.Repeat(1f, rail.Crossings.Count).ToArray();
         _closed = new bool[rail.Crossings.Count];
+        _brokenAt = Enumerable.Repeat(float.NaN, rail.Crossings.Count * 2).ToArray();
+        _forceClosed = new float[rail.Crossings.Count];
         (_loco, _locoGlow) = BuildLoco(gl);
         (_car, _carGlow) = BuildCarriage(gl);
         (_interior, _interiorGlow) = BuildInterior(gl);
@@ -200,7 +212,7 @@ public sealed class Trains : IDisposable
 
     // ------------------------------------------------------------------ movimento
 
-    public void Update(float dt)
+    public void Update(float dt, Vector2 focus)
     {
         _time += dt;
         if (!_rail.Exists) return;
@@ -236,9 +248,76 @@ public sealed class Trains : IDisposable
         for (int i = 0; i < _rail.Crossings.Count; i++)
         {
             float s = _rail.Crossings[i].S;
-            _closed[i] = _rail.Ahead(_head, s) < WarnAhead || _rail.Ahead(s, _head) < TrainLength + 4f;
+            _closed[i] = _rail.Ahead(_head, s) < WarnAhead || _rail.Ahead(s, _head) < TrainLength + 4f || _time < _forceClosed[i];
             _armAngle[i] = MathF.Max(0f, MathF.Min(1f, _armAngle[i] + (_closed[i] ? -1f : 1f) * ArmSpeed * dt / 1.4f));
+            // Sbarre rotte: tornano dopo un po', quando il giocatore è lontano
+            for (int k = 0; k < 2; k++)
+                if (!float.IsNaN(_brokenAt[i * 2 + k]) && _time - _brokenAt[i * 2 + k] > ArmRegrow
+                    && Vector2.Distance(focus, _rail.Crossings[i].Point) > ArmRegrowAway)
+                    _brokenAt[i * 2 + k] = float.NaN;
         }
+
+        // Pezzi di sbarra in volo: cadono ruotando, poi spariscono (restano le schegge)
+        for (int i = _flyingArms.Count - 1; i >= 0; i--)
+        {
+            var f = _flyingArms[i];
+            f.Age += dt;
+            if (f.Age > ArmFlyTime) { _flyingArms.RemoveAt(i); continue; }
+            f.Vel.Y -= 9.8f * dt;
+            f.Pos += f.Vel * dt;
+            float ground = Terrain.Height(f.Pos.X, f.Pos.Z) + 0.05f;
+            if (f.Pos.Y < ground) { f.Pos.Y = ground; f.Vel *= 0.4f; f.Vel.Y = MathF.Abs(f.Vel.Y) * 0.3f; f.Spin *= 0.5f; }
+            _flyingArms[i] = f;
+        }
+    }
+
+    /// <summary>
+    /// L'auto (cerchio in <paramref name="p"/>, raggio <paramref name="r"/>, che va a <paramref name="velocity"/>)
+    /// prende una sbarra abbassata: se va abbastanza forte la spezza e la sbarra vola via. Vero se ne ha rotta una.
+    /// </summary>
+    public bool BreakArms(Vector2 p, float r, Vector2 velocity, out Vector3 at)
+    {
+        at = default;
+        if (!_rail.Exists || velocity.Length() < ArmBreakSpeed) return false;
+        for (int i = 0; i < _rail.Crossings.Count; i++)
+        {
+            if (_armAngle[i] > 0.35f) continue;
+            var c = _rail.Crossings[i];
+            if (Vector2.DistanceSquared(p, c.Point) > 225f) continue;
+            int k = 0;
+            foreach (var (pivot, dir, len) in Arms(c))
+            {
+                int id = i * 2 + k++;
+                if (!float.IsNaN(_brokenAt[id])) continue;
+                float t = Math.Clamp(Vector2.Dot(p - pivot, dir), 0f, len);
+                Vector2 hit = pivot + dir * t;
+                if (Vector2.Distance(p, hit) >= r + 0.2f) continue;
+                _brokenAt[id] = _time;
+                float y = Terrain.Height(pivot.X, pivot.Y) + Zone.PathRaise + Terrain.WalkRaise + 0.85f;
+                at = new Vector3(hit.X, y, hit.Y);
+                // Il pezzo vola nel senso dell'auto, un po' in alto, ruotando su se stesso
+                float speed = velocity.Length();
+                Vector2 d = velocity / speed;
+                Vector2 mid = pivot + dir * (0.3f + (len - 0.3f) * 0.5f); // il pezzo staccato (resta il moncone)
+                var pos = new Vector3(mid.X, y, mid.Y);
+                var vel = new Vector3(d.X * speed * 0.8f, 2.5f + speed * 0.2f, d.Y * speed * 0.8f);
+                var axis = Vector3.Normalize(new Vector3(d.Y, 0.4f, -d.X));
+                _flyingArms.Add((pos, vel, MathF.Atan2(-dir.Y, dir.X), len, axis, 6f + speed, 0f));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Test: il passaggio a livello più vicino si chiude (come col treno in arrivo) per tot secondi.</summary>
+    public Vector2? CloseNearest(Vector2 near, float seconds, out Vector2 roadDir)
+    {
+        roadDir = default;
+        if (_rail.Crossings.Count == 0) return null;
+        int i = Enumerable.Range(0, _rail.Crossings.Count).MinBy(j => Vector2.DistanceSquared(_rail.Crossings[j].Point, near));
+        _forceClosed[i] = _time + seconds;
+        roadDir = _rail.Crossings[i].RoadDir;
+        return _rail.Crossings[i].Point;
     }
 
     /// <summary>Posa di ogni vagone: centro (sul piano), direzione e lunghezza.</summary>
@@ -258,8 +337,11 @@ public sealed class Trains : IDisposable
 
     // ------------------------------------------------------------------ ostacoli
 
-    /// <summary>Un cerchio nel punto tocca il treno o una sbarra abbassata?</summary>
-    public bool Blocks(Vector2 p, float r)
+    /// <summary>
+    /// Un cerchio nel punto tocca il treno o una sbarra abbassata? Con <paramref name="signal"/> conta anche la sbarra
+    /// rotta (per il traffico, che al passaggio chiuso si ferma comunque).
+    /// </summary>
+    public bool Blocks(Vector2 p, float r, bool signal = false)
     {
         if (!_rail.Exists) return false;
         foreach (var (c, d, len, _) in Cars())
@@ -276,8 +358,10 @@ public sealed class Trains : IDisposable
             if (_armAngle[i] > 0.35f) continue; // alzata (o quasi): si passa
             var c = _rail.Crossings[i];
             if (Vector2.DistanceSquared(p, c.Point) > 225f) continue;
+            int k = 0;
             foreach (var (pivot, dir, len) in Arms(c))
             {
+                if (!signal && !float.IsNaN(_brokenAt[i * 2 + k++])) continue; // rotta: si passa
                 Vector2 rel = p - pivot;
                 float t = Math.Clamp(Vector2.Dot(rel, dir), 0f, len);
                 if (Vector2.Distance(p, pivot + dir * t) < r + 0.12f) return true;
@@ -366,11 +450,21 @@ public sealed class Trains : IDisposable
                 // Sbarra: ruota attorno al perno, da verticale (alzata) a orizzontale attraverso la strada
                 float lift = _armAngle[i] * 1.45f;
                 float yawArm = MathF.Atan2(-dir.Y, dir.X);
-                var arm = Matrix4x4.CreateScale(len, 1f, 1f) * Matrix4x4.CreateRotationZ(lift) * Matrix4x4.CreateRotationY(yawArm)
+                // (rotta: ne resta un moncone attaccato al palo)
+                bool broken = !float.IsNaN(_brokenAt[i * 2 + k]);
+                var arm = Matrix4x4.CreateScale(broken ? 0.3f : len, 1f, 1f) * Matrix4x4.CreateRotationZ(lift) * Matrix4x4.CreateRotationY(yawArm)
                           * Matrix4x4.CreateTranslation(pivot.X, y + 0.85f, pivot.Y);
                 items.Add(new DrawItem(_arm, arm));
                 k++;
             }
+        }
+        // Pezzi di sbarra in volo (la posizione è il centro del pezzo)
+        foreach (var f in _flyingArms)
+        {
+            var m = Matrix4x4.CreateScale(f.Len - 0.3f, 1f, 1f) * Matrix4x4.CreateTranslation(-(f.Len - 0.3f) * 0.5f, 0f, 0f)
+                    * Matrix4x4.CreateRotationY(f.Yaw) * Matrix4x4.CreateFromAxisAngle(f.Axis, f.Spin * f.Age)
+                    * Matrix4x4.CreateTranslation(f.Pos);
+            items.Add(new DrawItem(_arm, m));
         }
     }
 

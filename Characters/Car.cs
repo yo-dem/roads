@@ -374,6 +374,16 @@ public sealed class Car : IDisposable
         Vector3 next = Position + step, f = Dir(newYaw) * HullOffset;
         float hardest = 0f;
         Vector3 where = default;
+        // Sbarre del passaggio a livello: prese abbastanza forte si spezzano (l'auto perde un po' di velocità)
+        if (Trains.Current is { } trains)
+            foreach (var c in new[] { next + f, next - f })
+                if (trains.BreakArms(new Vector2(c.X, c.Z), HullRadius, velocity, out var at))
+                {
+                    fx.Shards(at, velocity, velocity.Length());
+                    velocity *= 0.85f;
+                    hardest = MathF.Max(hardest, 1.5f);
+                    where = at;
+                }
         foreach (var c in new[] { next + f, next - f })
         {
             Vector2 before = velocity;
