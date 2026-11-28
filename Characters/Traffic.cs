@@ -33,7 +33,9 @@ public sealed class Traffic : IDisposable
     private const float SpawnMin = 62f, SpawnMax = 108f, Despawn = 125f;
     private const float Scale = 1.1f;           // come l'auto del giocatore
     private const float WheelBase = 1.1f;
-    private const float KnockFriction = 5f;     // unità/s²: rallentamento di un veicolo spinto via
+    private const float KnockFriction = 5f;     // unità/s²: rallentamento di un veicolo spinto via (scivolata dopo un urto)
+    private const float PushFriction = 1.4f;    // unità/s²: spinto piano (a contatto, col freno): si lascia spingere
+    private const float PushContact = 2.5f;     // u/s: sotto questa velocità d'urto è una spinta (niente rimbalzo)
     private const float SpinFriction = 4f;      // rad/s²: rallentamento della rotazione dopo l'urto
     private const float Accel = 2.6f, Decel = 6f, HardDecel = 14f;
     private const float Margin = 0.35f;         // spazio lasciato davanti, oltre al contatto
@@ -1004,7 +1006,8 @@ public sealed class Traffic : IDisposable
             Vector2 step = v.Knock * dt;
             if (Free(v, v.Pos + step, v.Yaw)) v.Offset += step;
             else v.Knock = Vector2.Zero;
-            v.Knock = k > KnockFriction * dt ? v.Knock * ((k - KnockFriction * dt) / k) : Vector2.Zero;
+            float friction = Noise.Lerp(PushFriction, KnockFriction, Noise.Smooth(2f, 4f, k));
+            v.Knock = k > friction * dt ? v.Knock * ((k - friction * dt) / k) : Vector2.Zero;
         }
         if (v.KnockSpin != 0f)
         {
@@ -1148,7 +1151,9 @@ public sealed class Traffic : IDisposable
             Vector2 at = PointOn(BoxOf(v), -n);
             if (vn > 0f)
             {
-                float j = (1f + v.Bounce) * vn / (1f / mass + 1f / v.Mass);
+                // Piano è una spinta (si va insieme), forte è un urto (rimbalzo secondo la carrozzeria)
+                float e = v.Bounce * Noise.Smooth(PushContact * 0.6f, PushContact * 1.4f, vn);
+                float j = (1f + e) * vn / (1f / mass + 1f / v.Mass);
                 Vector2 impulse = n * (j / v.Mass);
                 // La parte all'indietro rispetto alla marcia la frena; il resto la spinge via (di lato, o in avanti
                 // se tamponata)
@@ -1189,7 +1194,7 @@ public sealed class Traffic : IDisposable
             const float other = 1.5f, bounce = 0.45f;
             if (vn > 0f)
             {
-                float j = (1f + bounce) * vn / (1f / mass + 1f / other);
+                float j = (1f + bounce * Noise.Smooth(PushContact * 0.6f, PushContact * 1.4f, vn)) * vn / (1f / mass + 1f / other);
                 c.Shove(n * (j / other));
                 velocity -= n * (j / mass);
                 if (vn > worst)
@@ -1388,7 +1393,15 @@ public sealed class Traffic : IDisposable
     /// <summary>Test: l'auto seguita si ferma e resta ferma (bersaglio per le prove d'urto).</summary>
     public void FreezeFollowed()
     {
-        if (_cars.Find(c => c.Id == _followed) is { } v) v.Cruise = v.Speed = 0f;
+        if (_cars.Find(c => c.Id == _followed) is { } v) { _frozenCruise = v.Cruise; v.Cruise = v.Speed = 0f; }
+    }
+
+    private float _frozenCruise;
+
+    /// <summary>Test: l'auto fermata con <see cref="FreezeFollowed"/> riparte (come al verde).</summary>
+    public void ReleaseFollowed()
+    {
+        if (_cars.Find(c => c.Id == _followed) is { } v && v.Cruise == 0f) v.Cruise = _frozenCruise;
     }
 
     /// <summary>Riepilogo per i test: quante auto, quante ferme, quante in un incrocio.</summary>
