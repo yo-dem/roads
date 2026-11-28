@@ -45,6 +45,7 @@ public sealed class DebugOptions
     public float? RearEnd;         // l'auto parte 6 unità dietro un'auto del traffico fermata, spostata di lato di tanto (test)
     public float RearEndRelease = float.MaxValue; // e quando l'auto fermata riparte
     public Vector2? TrainHit;      // lato, angolo (gradi): l'auto ferma sul binario davanti al treno lanciato (test)
+    public bool TrainHitTraffic;   // con TrainHit sul binario va invece un'auto del traffico (test)
     public bool Gates;             // il passaggio a livello più vicino si chiude e l'auto parte davanti alle sbarre (test)
     public bool Barricade;         // l'auto del giocatore si ferma davanti a un'auto del traffico, nella sua corsia (test)
     public float BarricadeRoom = 2f; // con --sbarra-rettilineo: strada che deve restare dopo (per provare i sorpassi)
@@ -281,7 +282,7 @@ public sealed partial class Game : IDisposable
         if (_debug.PreSpawn > 0) _world.PreSpawn(_debug.PreSpawn);
         _particles = new Particles(_gl);
         _trains = new Trains(_gl, Railway.Current);
-        _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic, TrackOverlap = _debug.Shots.Count > 0,
+        _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic || _debug.TrainHitTraffic, TrackOverlap = _debug.Shots.Count > 0,
                                      Reckless = _debug.Reckless };
         _peds = new Pedestrians(_gl);
         // Lenti accese dei semafori (una mesh per colore), appena davanti a quelle spente del cassonetto
@@ -545,8 +546,11 @@ public sealed partial class Game : IDisposable
             _debug.TrainHit = null;
             Vector2 o = onRail + new Vector2(-railDir.Y, railDir.X) * th.X;
             float yaw = MathF.Atan2(railDir.X, railDir.Y) + th.Y * MathF.PI / 180f;
+            // Con --treno-traffico sul binario va un'auto del traffico e la nostra guarda da 6 unità di lato
+            if (_debug.TrainHitTraffic && _traffic?.PlaceNearest(o, yaw) == true)
+                o = onRail + new Vector2(-railDir.Y, railDir.X) * 6f;
             _player.Place(new Vector3(o.X, _world.GroundHeight(new Vector3(o.X, 0f, o.Y)), o.Y), yaw);
-            Console.WriteLine($"Test: auto sul binario in {o.X:F1}, {o.Y:F1}");
+            Console.WriteLine($"Test: {(_debug.TrainHitTraffic ? "auto del traffico" : "auto")} sul binario in {onRail.X:F1}, {onRail.Y:F1}");
         }
         if (_debug.Gates && _time > 0.3f && !_onFoot && _trains?.CloseNearest(new Vector2(_player.Position.X, _player.Position.Z), 40f, out var roadDir) is { } gate)
         {
@@ -634,17 +638,35 @@ public sealed partial class Game : IDisposable
         _trains?.Update(dt, new Vector2(ActivePos.X, ActivePos.Z));
         if (_trains != null)
         {
-            var carVel = new Vector2(_player.Velocity.X, _player.Velocity.Z);
-            if (_trains.Strike(_player.Box, carVel, out var trainDir, out float trainSpeed, out var hitAt, out var away))
-            {
-                float crash = _player.TrainStrike(trainDir, trainSpeed, hitAt, away, _particles); // fuori da ?.: vale anche senza audio
-                _engine?.Crash(crash);
-            }
-            _trains.PushOut(ref _player.Position, 1.05f);
+            // L'auto del giocatore, quelle parcheggiate (anche quella lasciata sul binario scendendo) e il traffico
+            TrainStrike(_player);
+            foreach (var car in _parked) TrainStrike(car);
+            if (_traffic != null)
+                foreach (var (at, vel, strength) in _traffic.TrainStrikes(_trains))
+                {
+                    _particles.Shards(at, vel, vel.Length());
+                    _particles.Dust(at with { Y = at.Y - 0.4f }, 6);
+                    CrashSound(new Vector2(at.X, at.Z), strength);
+                }
             if (_onTrain) RideTrain(dt, moveX, moveY, sprint, slow, jumpPressed);
             else if (_onFoot && !_boarding) _trains.PushOut(ref _kid.Position, Villager.Radius);
         }
         Mark("guida");
+
+        // Il muso del treno in corsa prende l'auto: la sbalza via; poi, se gli è rimasta addosso, va di lato
+        void TrainStrike(Car car)
+        {
+            var vel = new Vector2(car.Velocity.X, car.Velocity.Z);
+            if (_trains!.Strike(car.Box, vel, out var dir, out float speed, out var at, out var away))
+                CrashSound(at, car.TrainStrike(dir, speed, at, away, _particles));
+            _trains.PushOut(ref car.Position, 1.05f);
+        }
+        // Il colpo si sente forte da vicino e sfuma con la distanza da chi si comanda
+        void CrashSound(Vector2 at, float strength)
+        {
+            float near = 1f - Math.Clamp(Vector2.Distance(at, new Vector2(ActivePos.X, ActivePos.Z)) / 60f, 0f, 1f);
+            if (near > 0f) _engine?.Crash(strength, near);
+        }
         // Il traffico gira attorno a chi si comanda; il personaggio conta come ostacolo solo quando è a terra
         // Le auto parcheggiate restano lì (spinte da un urto scivolano e si fermano)
         foreach (var car in _parked) car.Update(dt, Vector2.Zero, false, _world, _particles);

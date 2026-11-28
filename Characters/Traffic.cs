@@ -1133,6 +1133,43 @@ public sealed class Traffic : IDisposable
     }
 
     /// <summary>
+    /// Il treno in corsa prende le auto del traffico rimaste sul binario (per esempio spinte oltre la sbarra): come
+    /// l'auto del giocatore, vengono sbalzate via quasi alla sua velocità, di lato, girando tanto più quanto sono prese
+    /// lontano dal centro, e subito tolte dall'ingombro del treno. Restituisce i punti degli schianti e la loro violenza
+    /// (0..1), per suono ed effetti.
+    /// </summary>
+    public List<(Vector3 At, Vector2 Velocity, float Strength)> TrainStrikes(Trains trains)
+    {
+        var hits = new List<(Vector3, Vector2, float)>();
+        foreach (var v in _cars)
+        {
+            Vector2 vel = v.Heading * v.Speed + v.Knock;
+            if (!trains.Strike(BoxOf(v), vel, out var dir, out float speed, out var at, out var away)) continue;
+            Vector2 throw_ = dir * (speed * Car.TrainThrow) + away * (speed * Car.TrainSide);
+            v.Speed = 0f;
+            v.Knock = throw_;
+            v.Moves = null; // una manovra per liberarsi a metà non ha più senso: si riparte da dove si finisce
+            Vector2 push = dir * (speed * Car.TrainThrow * v.Mass), arm = at - v.Pos;
+            float inertia = v.Mass * (v.HalfW * v.HalfW + v.HalfL * v.HalfL) / 3f;
+            float torque = arm.X * push.Y - arm.Y * push.X;
+            v.KnockSpin = Math.Clamp(v.KnockSpin - torque / inertia * TrainSpinGain, -Car.TrainSpinMax, Car.TrainSpinMax);
+            // Fuori dall'ingombro del treno, di lato (altrimenti nessun passo sarebbe libero e la spinta si spegnerebbe)
+            var p = new Vector3(v.Pos.X, 0f, v.Pos.Y);
+            if (trains.PushOut(ref p, v.HalfL + 0.1f))
+            {
+                Vector2 by = new Vector2(p.X, p.Z) - v.Pos;
+                v.Offset += by;
+                v.Pos += by;
+            }
+            hits.Add((new Vector3(at.X, v.Y + 0.6f, at.Y), throw_, Math.Clamp((throw_ - vel).Length() / 9f, 0f, 1f)));
+            if (LogHits) Console.WriteLine($"Treno contro {v.Model.Style}: sbalzata a {throw_.Length():F1} u/s, rotazione {v.KnockSpin:F1} rad/s");
+        }
+        return hits;
+    }
+
+    private const float TrainSpinGain = 0.55f; // come per l'auto del giocatore: parte del momento va in attrito
+
+    /// <summary>
     /// L'auto guidata dal giocatore (<paramref name="self"/>, nella posa <paramref name="box"/> in cui sta per andare,
     /// con la sua velocità e massa) urta gli altri veicoli: traffico e auto parcheggiate. Si scambiano quantità di moto
     /// lungo la normale d'urto tra i due rettangoli; il veicolo colpito riceve velocità e rotazione secondo la sua massa
@@ -1397,6 +1434,25 @@ public sealed class Traffic : IDisposable
     }
 
     private float _frozenCruise;
+
+    /// <summary>Test: l'auto del traffico più vicina al punto va lì, ferma (fuori dalla sua traiettoria, come spinta).</summary>
+    public bool PlaceNearest(Vector2 p, float yaw)
+    {
+        var v = _cars.MinBy(c => Vector2.DistanceSquared(c.Pos, p));
+        if (v == null) return false;
+        _followed = v.Id;
+        v.Offset += p - v.Pos;
+        v.YawOffset = Noise.WrapAngle(v.YawOffset + yaw - v.Yaw);
+        v.Pos = p;
+        v.Yaw = yaw;
+        v.Heading = new Vector2(MathF.Sin(yaw), MathF.Cos(yaw));
+        v.Knock = Vector2.Zero;
+        v.KnockSpin = 0f;
+        v.Moves = null;
+        _frozenCruise = v.Cruise;
+        v.Cruise = v.Speed = 0f;
+        return true;
+    }
 
     /// <summary>Test: l'auto fermata con <see cref="FreezeFollowed"/> riparte (come al verde).</summary>
     public void ReleaseFollowed()

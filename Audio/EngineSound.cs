@@ -121,11 +121,11 @@ public sealed unsafe class EngineSound : IDisposable
         return s;
     }
 
-    /// <summary>Suona lo schianto, più forte quanto più è violento (0..1).</summary>
-    public void Crash(float strength)
+    /// <summary>Suona lo schianto, più forte quanto più è violento (0..1); <paramref name="volume"/> per la distanza.</summary>
+    public void Crash(float strength, float volume = 1f)
     {
         if (!Enabled || _al == null) return;
-        _al.SetSourceProperty(_crashSource, SourceFloat.Gain, 0.35f + 0.55f * Math.Clamp(strength, 0f, 1f));
+        _al.SetSourceProperty(_crashSource, SourceFloat.Gain, (0.35f + 0.55f * Math.Clamp(strength, 0f, 1f)) * Math.Clamp(volume, 0f, 1f));
         _al.SetSourceProperty(_crashSource, SourceFloat.Pitch, 0.9f + 0.2f * _rng.NextSingle());
         _al.SourcePlay(_crashSource);
     }

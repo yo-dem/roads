@@ -232,9 +232,9 @@ public sealed class Car : IDisposable
 
     // Il treno in corsa che prende l'auto la sbalza via: quasi alla sua velocità in avanti più una buona parte di lato
     // (così esce dal binario invece di farsi spingere a lungo), e la fa girare tanto più quanto è presa lontano dal centro
-    private const float TrainThrow = 1.12f;        // quota della velocità del treno, in avanti
-    private const float TrainSide = 0.7f;          // quota della velocità del treno, di lato
-    private const float TrainSpinMax = 7f;         // rad/s
+    public const float TrainThrow = 1.12f;         // quota della velocità del treno, in avanti
+    public const float TrainSide = 0.7f;           // quota della velocità del treno, di lato
+    public const float TrainSpinMax = 7f;          // rad/s
 
     /// <summary>
     /// Presa dal muso del treno (direzione <paramref name="dir"/>, velocità <paramref name="speed"/>) nel punto
