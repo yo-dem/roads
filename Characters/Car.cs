@@ -230,6 +230,33 @@ public sealed class Car : IDisposable
         if (_knock.Length() > BounceMax) _knock = Vector3.Normalize(_knock) * BounceMax;
     }
 
+    // Il treno in corsa che prende l'auto la sbalza via: quasi alla sua velocità in avanti più una buona parte di lato
+    // (così esce dal binario invece di farsi spingere a lungo), e la fa girare tanto più quanto è presa lontano dal centro
+    private const float TrainThrow = 1.12f;        // quota della velocità del treno, in avanti
+    private const float TrainSide = 0.7f;          // quota della velocità del treno, di lato
+    private const float TrainSpinMax = 7f;         // rad/s
+
+    /// <summary>
+    /// Presa dal muso del treno (direzione <paramref name="dir"/>, velocità <paramref name="speed"/>) nel punto
+    /// <paramref name="at"/>, verso il lato <paramref name="away"/>. Restituisce la violenza dell'urto (0..1).
+    /// </summary>
+    public float TrainStrike(Vector2 dir, float speed, Vector2 at, Vector2 away, Particles fx)
+    {
+        Vector2 before = new(Velocity.X, Velocity.Z);
+        Vector2 v = dir * (speed * TrainThrow) + away * (speed * TrainSide);
+        _knock = new Vector3(v.X, 0f, v.Y);
+        _speed = 0f;
+        _travelYaw = Yaw;
+        _stun = 1f;
+        Vector2 hit = v - before;
+        // La rotazione viene dalla spinta in avanti del muso (quella di lato è l'auto che scivola via)
+        SpinFrom(at, dir * (speed * TrainThrow * CarMass), TrainSpinMax);
+        var where = new Vector3(at.X, Position.Y + 0.6f, at.Y);
+        fx.Shards(where, v, v.Length());
+        fx.Dust(where with { Y = Position.Y + 0.2f }, 6);
+        return Math.Clamp(hit.Length() / 9f, 0f, 1f);
+    }
+
     /// <summary>Spostamento immediato (per uscire dall'ingombro di chi la urta), solo se lì c'è posto.</summary>
     public bool Nudge(WorldMap world, Vector2 by)
     {
@@ -297,13 +324,13 @@ public sealed class Car : IDisposable
     private static float Inertia => CarMass * ((2f * (HullOffset + HullRadius)) * (2f * (HullOffset + HullRadius)) + 4f * HullRadius * HullRadius) / 12f;
 
     /// <summary>Un impulso (massa × velocità, sul piano) ricevuto nel punto <paramref name="at"/>: ne viene la rotazione.</summary>
-    private void SpinFrom(Vector2 at, Vector2 impulse)
+    private void SpinFrom(Vector2 at, Vector2 impulse, float max = SpinMax)
     {
         Vector2 arm = at - new Vector2(Position.X, Position.Z);
         float torque = arm.X * impulse.Y - arm.Y * impulse.X;
         float add = -torque / Inertia * SpinGain;
         if (MathF.Abs(add) < 0.15f) return;
-        _hitSpin = Math.Clamp(_hitSpin + add, -SpinMax, SpinMax);
+        _hitSpin = Math.Clamp(_hitSpin + add, -max, max);
         // Girando su se stessa l'auto non tiene la strada: l'aderenza cala in proporzione e poi torna piano
         _grip = MathF.Min(_grip, Noise.Lerp(GripFull, GripDrift, Math.Clamp(MathF.Abs(_hitSpin) / 2.5f, 0f, 1f)));
     }

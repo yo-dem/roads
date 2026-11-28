@@ -44,6 +44,7 @@ public sealed class DebugOptions
     public bool RamTraffic;        // l'auto parte di fianco a un'auto del traffico, puntata contro (test)
     public float? RearEnd;         // l'auto parte 6 unità dietro un'auto del traffico fermata, spostata di lato di tanto (test)
     public float RearEndRelease = float.MaxValue; // e quando l'auto fermata riparte
+    public Vector2? TrainHit;      // lato, angolo (gradi): l'auto ferma sul binario davanti al treno lanciato (test)
     public bool Gates;             // il passaggio a livello più vicino si chiude e l'auto parte davanti alle sbarre (test)
     public bool Barricade;         // l'auto del giocatore si ferma davanti a un'auto del traffico, nella sua corsia (test)
     public float BarricadeRoom = 2f; // con --sbarra-rettilineo: strada che deve restare dopo (per provare i sorpassi)
@@ -538,6 +539,15 @@ public sealed partial class Game : IDisposable
             _player.Place(origin with { Y = _world.GroundHeight(origin) }, rear.Yaw);
             Console.WriteLine($"Test: auto dietro a un'auto del traffico in {rear.Pos.X:F1}, {rear.Pos.Z:F1}, di lato {offset:F1}");
         }
+        if (_debug.TrainHit is { } th && !_onFoot && _trains?.AheadOfNose(20f, out var railDir) is { } onRail)
+        {
+            // Test: col treno lanciato l'auto ferma sul binario 20 unità davanti al muso, spostata di lato e ruotata
+            _debug.TrainHit = null;
+            Vector2 o = onRail + new Vector2(-railDir.Y, railDir.X) * th.X;
+            float yaw = MathF.Atan2(railDir.X, railDir.Y) + th.Y * MathF.PI / 180f;
+            _player.Place(new Vector3(o.X, _world.GroundHeight(new Vector3(o.X, 0f, o.Y)), o.Y), yaw);
+            Console.WriteLine($"Test: auto sul binario in {o.X:F1}, {o.Y:F1}");
+        }
         if (_debug.Gates && _time > 0.3f && !_onFoot && _trains?.CloseNearest(new Vector2(_player.Position.X, _player.Position.Z), 40f, out var roadDir) is { } gate)
         {
             // Test: il passaggio a livello più vicino si chiude e l'auto parte 12 unità prima, puntata contro le sbarre
@@ -620,10 +630,16 @@ public sealed partial class Game : IDisposable
                                 || (_time >= _debug.HandbrakeFrom && _time < _debug.HandbrakeUntil);
             _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
-        // Il treno avanza; se finisce addosso all'auto o al personaggio li sposta di lato
+        // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
         _trains?.Update(dt, new Vector2(ActivePos.X, ActivePos.Z));
         if (_trains != null)
         {
+            var carVel = new Vector2(_player.Velocity.X, _player.Velocity.Z);
+            if (_trains.Strike(_player.Box, carVel, out var trainDir, out float trainSpeed, out var hitAt, out var away))
+            {
+                float crash = _player.TrainStrike(trainDir, trainSpeed, hitAt, away, _particles); // fuori da ?.: vale anche senza audio
+                _engine?.Crash(crash);
+            }
             _trains.PushOut(ref _player.Position, 1.05f);
             if (_onTrain) RideTrain(dt, moveX, moveY, sprint, slow, jumpPressed);
             else if (_onFoot && !_boarding) _trains.PushOut(ref _kid.Position, Villager.Radius);

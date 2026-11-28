@@ -309,6 +309,16 @@ public sealed class Trains : IDisposable
         return false;
     }
 
+    /// <summary>Test: col treno lanciato, il punto del binario <paramref name="dist"/> unità davanti al muso e la direzione.</summary>
+    public Vector2? AheadOfNose(float dist, out Vector2 dir)
+    {
+        dir = Vector2.Zero;
+        if (!_rail.Exists || _speed < MaxSpeed - 0.5f) return null;
+        Vector2 a = _rail.At(_head + dist), b = _rail.At(_head + dist + 1f);
+        dir = Vector2.Normalize(b - a);
+        return a;
+    }
+
     /// <summary>Test: il passaggio a livello più vicino si chiude (come col treno in arrivo) per tot secondi.</summary>
     public Vector2? CloseNearest(Vector2 near, float seconds, out Vector2 roadDir)
     {
@@ -369,6 +379,45 @@ public sealed class Trains : IDisposable
         }
         return false;
     }
+
+    /// <summary>
+    /// Il muso della locomotiva in corsa prende il veicolo <paramref name="box"/> (che va a <paramref name="carVel"/>)?
+    /// Se sì: direzione e velocità del treno, il punto dell'auto colpito (la media della parte che sta davanti al muso:
+    /// un'auto messa di traverso al centro del binario è presa in pieno, una che sporge appena è presa di spigolo) e
+    /// il lato verso cui va sbalzata (quello dove sta il suo centro).
+    /// </summary>
+    public bool Strike(in Roads.Characters.VehicleBox box, Vector2 carVel, out Vector2 dir, out float speed, out Vector2 at, out Vector2 away)
+    {
+        dir = away = at = Vector2.Zero;
+        speed = _speed;
+        if (!_rail.Exists || _speed < StrikeMinSpeed) return false;
+        var (c, d, len, _) = Cars().First();
+        if (_speed - Vector2.Dot(carVel, d) < 1f) return false; // l'auto scappa davanti al treno: non la raggiunge
+        Vector2 nose = c + d * (len * 0.5f), side = new(-d.Y, d.X);
+        Vector2 sum = Vector2.Zero;
+        int inside = 0;
+        for (int i = 0; i <= 4; i++)
+            for (int j = 0; j <= 2; j++)
+            {
+                Vector2 p = box.C + box.F * (box.L * (i / 2f - 1f)) + box.R * (box.W * (j - 1f));
+                Vector2 rel = p - nose;
+                float along = Vector2.Dot(rel, d), across = Vector2.Dot(rel, side);
+                if (along > StrikeAhead || along < -StrikeDepth || MathF.Abs(across) > HalfWidth) continue;
+                sum += p;
+                inside++;
+            }
+        if (inside == 0) return false;
+        at = sum / inside;
+        float sideOf = Vector2.Dot(box.C - nose, side);
+        if (MathF.Abs(sideOf) < 0.05f) sideOf = Vector2.Dot(box.F, side); // centrata: esce dalla parte del muso
+        away = side * (sideOf >= 0f ? 1f : -1f);
+        dir = d;
+        return true;
+    }
+
+    private const float StrikeMinSpeed = 1f;   // u/s: sotto, il treno (quasi fermo) sposta solo di lato
+    private const float StrikeDepth = 1.6f;    // quanto dietro il muso si cerca l'auto (in un passo il treno avanza poco)
+    private const float StrikeAhead = 0.6f;    // e quanto davanti: lo scostamento di PushOut scatta già prima del contatto
 
     /// <summary>Se il treno è finito addosso a qualcosa (raggio <paramref name="r"/>), lo spinge fuori di fianco.</summary>
     public bool PushOut(ref Vector3 pos, float r)

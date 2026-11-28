@@ -20,6 +20,7 @@ public sealed unsafe class EngineSound : IDisposable
     private readonly uint _source, _buffer;
     private readonly uint _skidSource, _skidBuffer;
     private readonly uint _hornSource, _hornBuffer;
+    private readonly uint _crashSource, _crashBuffer;
     private float _pitch = 0.8f, _gain, _skidGain, _hornGain;
 
     /// <summary>Clacson premuto (suona finché resta vero).</summary>
@@ -76,12 +77,57 @@ public sealed unsafe class EngineSound : IDisposable
             _al.SetSourceProperty(_hornSource, SourceBoolean.Looping, true);
             _al.SetSourceProperty(_hornSource, SourceFloat.Gain, 0f);
             _al.SourcePlay(_hornSource);
+
+            // Schianto (treno contro l'auto): un colpo solo, suonato da Crash()
+            _crashBuffer = _al.GenBuffer();
+            short[] crash = SynthesizeCrash();
+            fixed (short* p = crash)
+                _al.BufferData(_crashBuffer, BufferFormat.Mono16, p, crash.Length * sizeof(short), SampleRate);
+            _crashSource = _al.GenSource();
+            _al.SetSourceProperty(_crashSource, SourceInteger.Buffer, (int)_crashBuffer);
             Enabled = _al.GetError() == AudioError.NoError;
         }
         catch (Exception e)
         {
             Console.WriteLine($"Audio non disponibile: {e.Message}");
         }
+    }
+
+    /// <summary>
+    /// Schianto: un tonfo basso che cala di tono, rumore di lamiera che si smorza e qualche risonanza metallica
+    /// stonata (la carrozzeria che vibra). Dura poco più di mezzo secondo.
+    /// </summary>
+    private static short[] SynthesizeCrash()
+    {
+        var rng = new Random(7);
+        int n = (int)(SampleRate * 0.7f);
+        var s = new short[n];
+        float lp = 0f, phase = 0f;
+        float[] ring = { 517f, 793f, 1231f, 1777f };
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)SampleRate;
+            float noise = rng.NextSingle() * 2f - 1f;
+            lp += (noise - lp) * 0.35f; // rumore un po' scurito
+            phase += 2f * MathF.PI * (95f - 60f * MathF.Min(t / 0.25f, 1f)) / SampleRate;
+            float thump = MathF.Sin(phase) * MathF.Exp(-t * 9f);
+            float crunch = lp * MathF.Exp(-t * 7f) * (1f + 0.6f * MathF.Sin(t * 210f));
+            float metal = 0f;
+            for (int k = 0; k < ring.Length; k++) metal += MathF.Sin(2f * MathF.PI * ring[k] * t + k) * MathF.Exp(-t * (6f + 3f * k));
+            float attack = MathF.Min(t / 0.004f, 1f);
+            float v = attack * (0.9f * thump + 0.75f * crunch + 0.12f * metal);
+            s[i] = (short)(Math.Clamp(v, -1f, 1f) * 30000f);
+        }
+        return s;
+    }
+
+    /// <summary>Suona lo schianto, più forte quanto più è violento (0..1).</summary>
+    public void Crash(float strength)
+    {
+        if (!Enabled || _al == null) return;
+        _al.SetSourceProperty(_crashSource, SourceFloat.Gain, 0.35f + 0.55f * Math.Clamp(strength, 0f, 1f));
+        _al.SetSourceProperty(_crashSource, SourceFloat.Pitch, 0.9f + 0.2f * _rng.NextSingle());
+        _al.SourcePlay(_crashSource);
     }
 
     /// <summary>
@@ -271,6 +317,12 @@ public sealed unsafe class EngineSound : IDisposable
             _al.SourceStop(_hornSource);
             _al.DeleteSource(_hornSource);
         }
+        if (_crashSource != 0)
+        {
+            _al.SourceStop(_crashSource);
+            _al.DeleteSource(_crashSource);
+        }
+        if (_crashBuffer != 0) _al.DeleteBuffer(_crashBuffer);
         if (_hornBuffer != 0) _al.DeleteBuffer(_hornBuffer);
         if (_buffer != 0) _al.DeleteBuffer(_buffer);
         if (_skidBuffer != 0) _al.DeleteBuffer(_skidBuffer);

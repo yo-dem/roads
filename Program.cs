@@ -36,6 +36,7 @@ public static class Program
     ///   --ruba                    scende, si mette accanto a un'auto del traffico ferma e la ruba con E (test)
     ///   --sperona                 l'auto parte di fianco all'auto del traffico più vicina, puntata contro (test degli urti)
     ///   --sbarre                  il passaggio a livello più vicino si chiude e l'auto parte davanti alle sbarre (test)
+    ///   --treno lato[,angolo]     col treno lanciato l'auto è ferma sul binario davanti al muso, spostata di lato e ruotata in gradi (test dello schianto)
     ///   --tampona lato[,riparte]  l'auto parte dietro all'auto del traffico più vicina, fermata (fino a "riparte"), spostata di lato (test di urti e spinte)
     ///   --carrozzeria nome        il traffico ha solo questa carrozzeria: hatch, wagon, sport, tractor (test)
     ///   --segui-traffico          la camera segue l'auto del traffico più vicina alla partenza (test)
@@ -169,6 +170,10 @@ public static class Program
                     var re = args[++i].Split(',').Select(s => float.Parse(s, inv)).ToArray();
                     d.RearEnd = re[0];
                     if (re.Length > 1) d.RearEndRelease = re[1];
+                    break;
+                case "--treno" when i + 1 < args.Length:
+                    var tr = args[++i].Split(',').Select(s => float.Parse(s, inv)).ToArray();
+                    d.TrainHit = new Vector2(tr[0], tr.Length > 1 ? tr[1] : 0f);
                     break;
                 case "--sbarre":
                     d.Gates = true;
