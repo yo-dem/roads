@@ -290,6 +290,105 @@ public sealed class Trains : IDisposable
 
     // ------------------------------------------------------------------ movimento
 
+    // ------------------------------------------------------------------ alla guida
+
+    /// <summary>Il giocatore guida il treno su cui viaggia (seduto al posto del macchinista).</summary>
+    public bool Driving { get; private set; }
+
+    /// <summary>Comando del macchinista: +1 accelera, -1 frena, 0 il treno va per inerzia (rallenta appena).</summary>
+    public float DriveInput;
+
+    private const float DriveAccel = 1.5f, DriveBrake = 2.8f, Coast = 0.06f;
+    /// <summary>Alla guida si può andare un po' più forte del servizio normale.</summary>
+    public float MaxDriveSpeed => _maxSpeed * 1.4f;
+    /// <summary>Entro questa distanza dal punto di fermata, fermi, le porte si aprono.</summary>
+    private const float DoorWindow = 4f;
+
+    /// <summary>Velocità del treno su cui si viaggia (unità al secondo).</summary>
+    public float RideSpeed => _consists.Count > 0 ? Ride.Speed : 0f;
+
+    /// <summary>Ci si mette ai comandi: da qui il treno lo muove <see cref="DriveInput"/>.</summary>
+    public void TakeControl()
+    {
+        if (_consists.Count == 0) return;
+        Driving = true;
+        DriveInput = 0f;
+    }
+
+    /// <summary>
+    /// Ci si alza dal posto del macchinista: il treno torna a fare servizio da solo verso la prossima stazione (se è
+    /// fermo in stazione con le porte aperte, riparte dopo la solita sosta).
+    /// </summary>
+    public void ReleaseControl()
+    {
+        if (!Driving) return;
+        Driving = false;
+        DriveInput = 0f;
+        var t = Ride;
+        if (t.At >= 0) t.Dwell = Dwell;
+        else t.Dwell = 0f;
+        t.NextStop = NextStationAhead(t.Head, t.At >= 0 ? 1f : 0.5f);
+    }
+
+    /// <summary>La prima stazione davanti al muso (il suo punto di fermata più avanti di <paramref name="margin"/>).</summary>
+    private int NextStationAhead(float head, float margin)
+    {
+        int best = 0;
+        float bestD = float.MaxValue;
+        for (int i = 0; i < _rail.Stations.Count; i++)
+        {
+            float d = _rail.Ahead(head, _rail.Wrap(_rail.Stations[i].S + TrainLength * 0.5f));
+            if (d < margin) d += _rail.Length;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Il treno guidato dal giocatore: accelera, frena o va per inerzia, senza superare la velocità massima. Non lo
+    /// ferma nessuno (né le stazioni né il treno davanti, che però non si attraversa: ci si ferma contro). Fermo
+    /// accanto a una banchina, le porte si aprono e restano aperte finché non si riparte.
+    /// </summary>
+    private void DriveConsist(int k, float dt)
+    {
+        var t = _consists[k];
+        float v = t.Speed;
+        if (DriveInput > 0.1f) v += DriveAccel * DriveInput * dt;
+        else if (DriveInput < -0.1f) v -= DriveBrake * -DriveInput * dt;
+        else v -= Coast * dt;
+        v = Math.Clamp(v, 0f, MaxDriveSpeed);
+        if (_consists.Count > 1)
+        {
+            var ahead = _consists[(k + 1) % _consists.Count];
+            float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength));
+            if (gap < v * dt + 0.3f) v = MathF.Min(v, ahead.Speed); // (lo scontro vero è la tappa dopo)
+        }
+        t.Speed = v;
+        t.Head = _rail.Wrap(t.Head + v * dt);
+
+        // Porte: fermi accanto a una banchina si aprono (e chi è a terra può salire), ripartendo si chiudono
+        if (v < 0.05f && DriveInput <= 0.1f)
+        {
+            if (t.At < 0)
+                for (int i = 0; i < _rail.Stations.Count; i++)
+                {
+                    float stop = _rail.Wrap(_rail.Stations[i].S + TrainLength * 0.5f);
+                    if (MathF.Min(_rail.Ahead(t.Head, stop), _rail.Ahead(stop, t.Head)) < DoorWindow)
+                    {
+                        t.At = i;
+                        t.Dwell = float.MaxValue;
+                        break;
+                    }
+                }
+        }
+        else if (t.At >= 0)
+        {
+            t.At = -1;
+            t.Dwell = 0f;
+        }
+        t.NextStop = NextStationAhead(t.Head, 0.5f);
+    }
+
     public void Update(float dt, Vector2 focus)
     {
         _time += dt;
@@ -298,6 +397,11 @@ public sealed class Trains : IDisposable
         for (int k = 0; k < _consists.Count; k++)
         {
             var t = _consists[k];
+            if (Driving && k == _ride)
+            {
+                DriveConsist(k, dt);
+                continue;
+            }
             if (t.Dwell > 0f)
             {
                 t.Dwell -= dt;
@@ -328,7 +432,9 @@ public sealed class Trains : IDisposable
                 float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength)) - Headway;
                 allowed = MathF.Min(allowed, MathF.Sqrt(2f * Decel * MathF.Max(gap, 0f)));
             }
-            t.Speed = MathF.Min(t.Speed + Accel * dt, allowed);
+            // (lasciato dal giocatore più veloce del consentito: frena deciso, non si ferma di colpo)
+            float target = MathF.Min(t.Speed + Accel * dt, allowed);
+            t.Speed = target >= t.Speed ? target : MathF.Max(target, t.Speed - DriveBrake * dt);
             t.Head = _rail.Wrap(t.Head + t.Speed * dt);
         }
 

@@ -44,6 +44,7 @@ public static class Program
     ///   --palo                    l'auto parte sulla strada a 10 unità dal palo abbattibile più vicino, puntata contro
     ///   --banchina              appena sceso dall'auto, il personaggio è sulla banchina dove è fermo il treno
     ///   --verso-testa             salito in treno si guarda verso la locomotiva (test del cambio carrozza)
+    ///   --macchinista             salito in treno si va al posto del macchinista e si guida (con --wasd: W accelera, S frena)
     ///   --pilota secondi          fino a quell'istante lo sterzo tiene da solo l'auto in corsia (per provare le derapate)
     ///   --verifica-strade        genera tutti i pezzi con strade e segnala i punti dove la carreggiata manca, poi esce
     /// </summary>
@@ -144,6 +145,9 @@ public static class Program
                 case "--mouse-y" when i + 1 < args.Length:
                     var my = args[++i].Split(',').Select(s => float.Parse(s, inv)).ToArray();
                     d.MouseY.Add((my[0], my.Length > 1 ? my[1] : float.MaxValue));
+                    break;
+                case "--macchinista":
+                    d.Driver = true;
                     break;
                 case "--verso-testa":
                     d.FaceHead = true;
