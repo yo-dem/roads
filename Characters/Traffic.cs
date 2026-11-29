@@ -1233,6 +1233,7 @@ public sealed class Traffic : IDisposable
             {
                 float j = (1f + bounce * Noise.Smooth(PushContact * 0.6f, PushContact * 1.4f, vn)) * vn / (1f / mass + 1f / other);
                 c.Shove(n * (j / other));
+                c.Damage(vn); // anche l'auto parcheggiata presa si rovina
                 velocity -= n * (j / mass);
                 if (vn > worst)
                 {

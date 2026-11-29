@@ -57,6 +57,7 @@ public sealed class DebugOptions
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
+    public float? Health;          // vita di partenza dell'auto, 0..1 (test dei danni)
     public float? TrainAhead;      // con Driver: il treno davanti fermo a questa distanza (test del tamponamento)
     public float? TrainBehind;     // con Driver: il treno dietro arriva lanciato da questa distanza (test della retromarcia)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
@@ -164,6 +165,7 @@ public sealed partial class Game : IDisposable
             if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
             if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
             if (key == Key.F && !_onFoot) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
+            else if (key == Key.F && _onTrain && _trains != null) _trains.Headlights = !_trains.Headlights; // in treno: i fari del treno
             if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
             if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
             if (key == Key.M) _bigMap = !_bigMap; // mappa dell'isola a tutto schermo
@@ -296,6 +298,7 @@ public sealed partial class Game : IDisposable
         _farView = _debug.Far;
         if (_debug.Zoom is { } zoom) _camera.Distance = Math.Clamp(zoom, 8f, 32f);
         _player.Headlights = _debug.Lights;
+        if (_debug.Health is { } life) _player.SetHealthForTest(life);
         _camera.Snap(_player.Position, chase: !_farView, _player.Yaw);
         if (!_debug.Mute) _engine = new EngineSound();
     }
@@ -704,6 +707,7 @@ public sealed partial class Game : IDisposable
                     _cabin = Trains.DriverSeat;
                     _driving = true;
                     _trains.TakeControl();
+                    if (_debug.Lights) _trains.Headlights = true; // (test: --lights accende anche i fari del treno)
                     if (_debug.TrainAhead is { } dist) _trains.PlaceAheadForTest(dist, 20f);
                     if (_debug.TrainBehind is { } back) _trains.PlaceBehindForTest(back);
                 }
@@ -728,6 +732,7 @@ public sealed partial class Game : IDisposable
             _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
+        if (_trains != null) _trains.Aboard = _onTrain; // (i fari del treno li comanda chi è a bordo)
         _trains?.Update(dt, new Vector2(ActivePos.X, ActivePos.Z));
         // Il treno guidato ha preso quello davanti: scintille e schegge tra i due, la botta, e chi è a bordo sente lo
         // scossone (la camera trema; in piedi si viene sbalzati in avanti)
@@ -870,7 +875,7 @@ public sealed partial class Game : IDisposable
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
                             + (_onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
-                            + (_player.Headlights ? "  |  fari accesi" : "") + $"  |  {perf}";
+                            + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + $"  |  {perf}";
         }
     }
 
@@ -887,11 +892,24 @@ public sealed partial class Game : IDisposable
         _lit.SetVector3("uAmbientLow", _day.AmbientLow);
         _lit.SetVector3("uAmbientHigh", _day.AmbientHigh);
         SetSkyColors(_lit);
-        _lit.SetInt("uHeadOn", _player.Headlights ? 1 : 0);
-        _lit.SetVector3("uHeadPos[0]", _player.HeadlightPos(-1f));
-        _lit.SetVector3("uHeadPos[1]", _player.HeadlightPos(1f));
-        _lit.SetVector3("uHeadDir[0]", _player.HeadlightDir(-1f));
-        _lit.SetVector3("uHeadDir[1]", _player.HeadlightDir(1f));
+        // Fari: quelli dell'auto, o in treno quelli della locomotiva (accesi col tasto F): illuminano il binario davanti
+        if (_onTrain && _trains != null)
+        {
+            var (pl, pr, dl, dr) = _trains.RideHeadlights;
+            _lit.SetInt("uHeadOn", _trains.Headlights ? 1 : 0);
+            _lit.SetVector3("uHeadPos[0]", pl);
+            _lit.SetVector3("uHeadPos[1]", pr);
+            _lit.SetVector3("uHeadDir[0]", dl);
+            _lit.SetVector3("uHeadDir[1]", dr);
+        }
+        else
+        {
+            _lit.SetInt("uHeadOn", _player.Headlights ? 1 : 0);
+            _lit.SetVector3("uHeadPos[0]", _player.HeadlightPos(-1f));
+            _lit.SetVector3("uHeadPos[1]", _player.HeadlightPos(1f));
+            _lit.SetVector3("uHeadDir[0]", _player.HeadlightDir(-1f));
+            _lit.SetVector3("uHeadDir[1]", _player.HeadlightDir(1f));
+        }
         // Fari e bagliore degli stop: pieni di notte; di giorno il sole li copre (niente terreno bruciato sul bianco)
         float darkness = 1f - _day.Daylight;
         _lit.SetFloat("uHeadGlow", 0.2f + 0.8f * darkness * darkness);
@@ -1225,6 +1243,7 @@ public sealed partial class Game : IDisposable
         if (_mapReveal > 0f) DrawBigMap(size);
         Mark("scena: personaggio e mappa");
         DrawCompass(size);
+        DrawCarHealth(size);
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
@@ -1930,7 +1949,7 @@ public sealed partial class Game : IDisposable
             string doors = _trains.RideStuck > 0f ? $"bloccati dopo lo scontro frontale ({_trains.RideStuck:F0} s)"
                 : _trains.StoppedAt is { } at ? $"fermi a {at.Name}, porte aperte" : _trains.RideSpeed < -0.05f ? "in retromarcia"
                 : _trains.RideSpeed < 0.05f ? "fermi" : "in marcia";
-            return $"  |  alla guida del treno: {kmh} km/h, {doors}  |  W accelera, S frena (da fermi: retromarcia), E per alzarsi"
+            return $"  |  alla guida del treno: {kmh} km/h, {doors}{(_trains.Headlights ? ", fari accesi" : "")}  |  W accelera, S frena (da fermi: retromarcia), F fari, E per alzarsi"
                    + (_farView ? ", 1 per tornare in cabina" : ", 2 per la visuale dall'alto");
         }
         string where = (_trains?.InLoco == true ? "locomotiva, " : $"carrozza {_trains?.RideCar}, ")

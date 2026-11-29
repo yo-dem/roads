@@ -7,7 +7,7 @@ namespace Roads;
 /// <summary>
 /// Orientamento a schermo. In alto a sinistra la minimappa (ruota con la camera, mostra ciò che si è esplorato):
 /// punti cardinali, la freccia di chi si comanda e l'indicatore del punto da raggiungere. Con M la mappa vera dell'isola si srotola
-/// sulla destra, semitrasparente: biomi, boschi, città e paesi, strade (statali, vie, sterrati), fiumi e punti di
+/// al centro dello schermo, dall'alto in basso, semitrasparente: biomi, boschi, città e paesi, strade (statali, vie, sterrati), fiumi e punti di
 /// riferimento. Un clic sulla mappa sceglie il punto da seguire (un clic sul punto lo toglie).
 /// </summary>
 public sealed partial class Game
@@ -50,6 +50,57 @@ public sealed partial class Game
             _waypoint = null;
             Console.WriteLine("Punto raggiunto");
         }
+    }
+
+    // ------------------------------------------------------------------ vita dell'auto
+
+    /// <summary>
+    /// In alto a destra la vita dell'auto: una sagoma d'auto e la barra. La parte sana è verde (gialla da metà in giù,
+    /// quando l'auto perde potenza e fuma), quella persa è rossa e cresce da destra a ogni urto; una tacca segna la
+    /// metà. A vita zero la cornice lampeggia di rosso: l'auto va riparata.
+    /// </summary>
+    private void DrawCarHealth(Vector2D<int> fb)
+    {
+        float k = PixelScale;
+        float health = _player.Health;
+        const float W = 190f, H = 14f, Margin = 18f, Icon = 30f;
+        var max = new Vector2(fb.X - Margin * k, (Margin + 8f) * k);
+        var barMin = new Vector2(max.X - W * k, max.Y);
+        var barMax = new Vector2(max.X, max.Y + H * k);
+        void Box(Vector2 a, Vector2 b, Vector4 c) => _hud.Quad(a, new Vector2(b.X, a.Y), b, new Vector2(a.X, b.Y), c);
+
+        // Fondo scuro sotto barra e icona
+        Box(new Vector2(barMin.X - (Icon + 12f) * k, barMin.Y - 8f * k), new Vector2(barMax.X + 6f * k, barMax.Y + 8f * k), Ink with { W = 0.55f });
+
+        // Sagoma dell'auto vista di lato: carrozzeria, abitacolo, due ruote (rossa se da riparare)
+        var c = new Vector2(barMin.X - (Icon * 0.5f + 6f) * k, (barMin.Y + barMax.Y) * 0.5f);
+        bool broken = _player.NeedsService;
+        bool blink = broken && (_time * 2.5f) % 1f < 0.5f;
+        var body = broken ? (blink ? new Vector4(1f, 0.3f, 0.25f, 1f) : White) : White;
+        Box(c + new Vector2(-13f, -2f) * k, c + new Vector2(13f, 5f) * k, body);
+        Box(c + new Vector2(-7f, -8f) * k, c + new Vector2(6f, -2f) * k, body);
+        foreach (float wx in new[] { -7.5f, 7.5f })
+        {
+            _hud.Disc(c + new Vector2(wx, 6f) * k, 3.6f * k, 10, Ink);
+            _hud.Disc(c + new Vector2(wx, 6f) * k, 2.2f * k, 8, body);
+        }
+
+        // Barra: binario scuro, parte sana, parte persa in rosso, tacca a metà, cornice
+        Box(barMin, barMax, new Vector4(0.08f, 0.08f, 0.1f, 0.9f));
+        float split = barMin.X + (barMax.X - barMin.X) * health;
+        var healthy = health >= Roads.Characters.Car.WornFrom
+            ? Vector4.Lerp(new Vector4(0.95f, 0.85f, 0.25f, 1f), new Vector4(0.30f, 0.85f, 0.35f, 1f), (health - Roads.Characters.Car.WornFrom) / (1f - Roads.Characters.Car.WornFrom))
+            : Vector4.Lerp(new Vector4(0.98f, 0.55f, 0.15f, 1f), new Vector4(0.95f, 0.85f, 0.25f, 1f), health / Roads.Characters.Car.WornFrom);
+        if (health > 0.001f) Box(barMin + new Vector2(1.5f, 1.5f) * k, new Vector2(split, barMax.Y - 1.5f * k), healthy);
+        if (health < 0.999f) Box(new Vector2(split, barMin.Y + 1.5f * k), barMax - new Vector2(1.5f, 1.5f) * k, new Vector4(0.86f, 0.14f, 0.12f, 1f));
+        float half = barMin.X + (barMax.X - barMin.X) * Roads.Characters.Car.WornFrom;
+        _hud.Line(new Vector2(half, barMin.Y - 3f * k), new Vector2(half, barMax.Y + 3f * k), 1.5f * k, White with { W = 0.7f });
+        var frame = blink ? new Vector4(1f, 0.25f, 0.2f, 1f) : White with { W = 0.75f };
+        float t = (blink ? 2.5f : 1.5f) * k;
+        foreach (var (a, b) in new[] { (barMin, new Vector2(barMax.X, barMin.Y)), (new Vector2(barMax.X, barMin.Y), barMax),
+                                       (barMax, new Vector2(barMin.X, barMax.Y)), (new Vector2(barMin.X, barMax.Y), barMin) })
+            _hud.Line(a, b, t, frame);
+        _hud.Flush(fb.X, fb.Y);
     }
 
     // ------------------------------------------------------------------ minimappa
@@ -300,8 +351,9 @@ public sealed partial class Game
         float x0 = (map.MinI - 0.5f) * C, x1 = (map.MaxI + 0.5f) * C, z0 = (map.MinJ - 0.5f) * C, z1 = (map.MaxJ + 0.5f) * C;
         float h = fb.Y - 2f * margin;
         float w = MathF.Min(h * (x1 - x0) / (z1 - z0), fb.X * 0.62f);
-        var max = new Vector2(fb.X - margin, margin + h);
-        var min = new Vector2(max.X - w, margin);
+        // Al centro dello schermo
+        var min = new Vector2((fb.X - w) * 0.5f, margin);
+        var max = new Vector2(min.X + w, margin + h);
         float scale = MathF.Min((w - 16f * k) / (x1 - x0), (h - 16f * k) / (z1 - z0));
         return (min, max, new Vector2((x0 + x1) * 0.5f, (z0 + z1) * 0.5f), scale);
     }
@@ -354,7 +406,7 @@ public sealed partial class Game
         return _mapRoads;
     }
 
-    /// <summary>La mappa dell'isola sulla destra, col nord in alto; si srotola da destra verso sinistra.</summary>
+    /// <summary>La mappa dell'isola al centro dello schermo, col nord in alto; si srotola dall'alto verso il basso.</summary>
     private void DrawBigMap(Vector2D<int> fb)
     {
         float k = PixelScale;
@@ -362,17 +414,17 @@ public sealed partial class Game
         Vector2 screenCenter = (min + max) * 0.5f;
         Vector2 ToScreen(Vector2 w) => screenCenter + (w - worldCenter) * scale; // x = est, y in giù = sud
 
-        // Srotolamento: si vede la parte a destra del "rullo", che scorre verso sinistra
+        // Srotolamento: dall'alto in basso, si vede la parte sopra il "rullo", che scende
         float p = 1f - (1f - _mapReveal) * (1f - _mapReveal) * (1f - _mapReveal);
-        float edge = max.X - (max.X - min.X) * p;
-        var clip = new List<Vector2> { new(edge, min.Y), new(max.X, min.Y), max, new(edge, max.Y) };
+        float edge = min.Y + (max.Y - min.Y) * p; // bordo di sotto della parte srotolata
+        var clip = new List<Vector2> { min, new(max.X, min.Y), new(max.X, edge), new(min.X, edge) };
         bool full = p >= 0.999f;
 
         void Quad(Vector2 a, Vector2 b, Vector4 color)
         {
             if (full) { _hud.Quad(a, new(b.X, a.Y), b, new(a.X, b.Y), color); return; }
-            if (b.X <= edge) return;
-            _hud.Quad(new(MathF.Max(a.X, edge), a.Y), new(b.X, a.Y), b, new(MathF.Max(a.X, edge), b.Y), color);
+            if (a.Y >= edge) return;
+            _hud.Quad(a, new(b.X, a.Y), new(b.X, MathF.Min(b.Y, edge)), new(a.X, MathF.Min(b.Y, edge)), color);
         }
         void Seg(Vector2 a, Vector2 b, float width, Vector4 color)
         {
@@ -421,7 +473,7 @@ public sealed partial class Game
             {
                 int m = Math.Min(pts.Length / 2, pts.Length - 2);
                 Vector2 a = ToScreen(pts[m]), b = ToScreen(pts[m + 1]);
-                if ((full || a.X > edge + 6f * k) && (b - a).LengthSquared() > 1e-4f)
+                if ((full || a.Y < edge - 6f * k) && (b - a).LengthSquared() > 1e-4f)
                 {
                     Vector2 d = Vector2.Normalize(b - a), s = new(-d.Y, d.X), at = (a + b) * 0.5f;
                     _hud.Triangle(at + d * 5f * k, at - d * 3f * k + s * 4f * k, at - d * 3f * k - s * 4f * k,
@@ -430,32 +482,32 @@ public sealed partial class Game
             }
         }
 
-        DrawRailway(ToScreen, k, p => full || ToScreen(p).X > edge + 6f * k, (a, b, w, c) => Seg(a, b, w, c));
+        DrawRailway(ToScreen, k, p => full || ToScreen(p).Y < edge - 6f * k, (a, b, w, c) => Seg(a, b, w, c));
 
         // Punti di riferimento, cascine
         foreach (var l in map.Landmarks)
         {
             Vector2 s = ToScreen(l.Pos);
-            if (!full && s.X < edge + 6f * k) continue;
+            if (!full && s.Y > edge - 6f * k) continue;
             _hud.Disc(s, 6.5f * k, 14, Ink);
             _hud.Disc(s, 4.8f * k, 14, LandmarkColor(l.Kind));
         }
         foreach (var f in RoadNetwork.Current.Farms)
         {
             Vector2 s = ToScreen(f.Yard);
-            if (!full && s.X < edge + 4f * k) continue;
+            if (!full && s.Y > edge - 4f * k) continue;
             _hud.Quad(s + new Vector2(-3f, -3f) * k, s + new Vector2(3f, -3f) * k, s + new Vector2(3f, 3f) * k, s + new Vector2(-3f, 3f) * k,
                       new Vector4(0.70f, 0.22f, 0.16f, 1f));
         }
 
         // Stazioni (più grandi, con l'alone) e treni in viaggio, sopra tutto il resto del territorio
-        StationsAndTrains(ToScreen, d => d, w => full || ToScreen(w).X > edge + 14f * k, k, 1.2f);
+        StationsAndTrains(ToScreen, d => d, w => full || ToScreen(w).Y < edge - 14f * k, k, 1.2f);
 
         // Punto scelto: una puntina
         if (_waypoint is { } wp)
         {
             Vector2 s = ToScreen(wp);
-            if (full || s.X > edge + 8f * k)
+            if (full || s.Y < edge - 8f * k)
             {
                 _hud.Triangle(s, s + new Vector2(-5f, -11f) * k, s + new Vector2(5f, -11f) * k, Ink);
                 _hud.Disc(s + new Vector2(0, -14f) * k, 7.5f * k, 16, Ink);
@@ -467,7 +519,7 @@ public sealed partial class Game
         if (_onFoot)
         {
             Vector2 cs = ToScreen(new Vector2(_player.Position.X, _player.Position.Z));
-            if (full || cs.X > edge + 8f * k)
+            if (full || cs.Y < edge - 8f * k)
             {
                 _hud.Disc(cs, 6.5f * k, 16, Ink);
                 _hud.Disc(cs, 4.8f * k, 16, CarColor);
@@ -478,21 +530,21 @@ public sealed partial class Game
         // Chi si comanda
         Vector3 me = ActivePos;
         Vector2 meS = ToScreen(new Vector2(me.X, me.Z));
-        if (full || meS.X > edge + 10f * k)
+        if (full || meS.Y < edge - 10f * k)
             PlayerArrow(meS, new Vector2(MathF.Sin(ActiveYaw), MathF.Cos(ActiveYaw)), k);
 
         // Cornice, nord e il "rullo" sul bordo che si srotola
-        foreach (var (a, b) in new[] { (new Vector2(edge, min.Y), new Vector2(max.X, min.Y)), (new Vector2(max.X, min.Y), max), (max, new Vector2(edge, max.Y)) })
+        foreach (var (a, b) in new[] { (new Vector2(min.X, edge), min), (min, new Vector2(max.X, min.Y)), (new Vector2(max.X, min.Y), new Vector2(max.X, edge)) })
             _hud.Line(a, b, 2f * k, White with { W = 0.7f });
         var nAt = new Vector2(max.X - 22f * k, min.Y + 22f * k);
-        if (nAt.X > edge + 14f * k)
+        if (nAt.Y < edge - 14f * k)
         {
             _hud.Disc(nAt, 13f * k, 16, Ink with { W = 0.7f });
             _hud.Letter('N', nAt, 16f * k, 2.8f * k, NorthRed);
         }
-        _hud.Quad(new(edge - 5f * k, min.Y - 3f * k), new(edge + 3f * k, min.Y - 3f * k),
-                  new(edge + 3f * k, max.Y + 3f * k), new(edge - 5f * k, max.Y + 3f * k), new Vector4(0.86f, 0.80f, 0.66f, 0.95f));
-        _hud.Line(new(edge - 1f * k, min.Y - 3f * k), new(edge - 1f * k, max.Y + 3f * k), 1.5f * k, Ink with { W = 0.5f });
+        _hud.Quad(new(min.X - 3f * k, edge - 3f * k), new(max.X + 3f * k, edge - 3f * k),
+                  new(max.X + 3f * k, edge + 5f * k), new(min.X - 3f * k, edge + 5f * k), new Vector4(0.86f, 0.80f, 0.66f, 0.95f));
+        _hud.Line(new(min.X - 3f * k, edge + 1f * k), new(max.X + 3f * k, edge + 1f * k), 1.5f * k, Ink with { W = 0.5f });
         _hud.Flush(fb.X, fb.Y);
     }
 

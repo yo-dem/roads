@@ -11,13 +11,14 @@ public sealed class Particles : IDisposable
     {
         public Vector3 Pos, Vel;
         public float Age, Life, Size, Spin;
-        public bool Ember, Cloud, Shard;
+        public bool Ember, Cloud, Shard, Smoke;
+        public float Dark;  // fumo: 0 grigio chiaro, 1 quasi nero
         public float Floor; // le schegge cadono fin qui e rimbalzano
     }
 
     private readonly List<P> _list = new();
     private readonly Random _rng = new();
-    private readonly Mesh _dust, _ember, _cloud, _shard;
+    private readonly Mesh _dust, _ember, _cloud, _shard, _smoke, _smokeDark;
 
     public Particles(GL gl)
     {
@@ -33,6 +34,12 @@ public sealed class Particles : IDisposable
         mb = new MeshBuilder();
         mb.AddBox(Vector3.Zero, new Vector3(1f, 0.6f, 1.4f), new Vector3(0.3f, 0.31f, 0.34f));
         _shard = mb.Build(gl);
+        mb = new MeshBuilder();
+        mb.AddIcosphere(Vector3.Zero, Vector3.One * 0.5f, 0, new Vector3(0.62f, 0.62f, 0.64f));
+        _smoke = mb.Build(gl);
+        mb = new MeshBuilder();
+        mb.AddIcosphere(Vector3.Zero, Vector3.One * 0.5f, 0, new Vector3(0.2f, 0.2f, 0.22f));
+        _smokeDark = mb.Build(gl);
     }
 
     /// <summary>
@@ -92,6 +99,24 @@ public sealed class Particles : IDisposable
         });
     }
 
+    /// <summary>
+    /// Fumo dal cofano di un'auto danneggiata: sbuffi grigi che salgono, si gonfiano e restano un po' indietro
+    /// (<paramref name="drift"/> è la velocità dell'auto, che il fumo segue solo in parte). <paramref name="dark"/>
+    /// 0..1: da grigio chiaro a quasi nero, quanto più l'auto è messa male.
+    /// </summary>
+    public void Smoke(Vector3 pos, Vector3 drift, float dark) =>
+        _list.Add(new P
+        {
+            Pos = pos + new Vector3(R(-0.12f, 0.12f), 0f, R(-0.12f, 0.12f)),
+            Vel = drift * 0.3f + new Vector3(R(-0.2f, 0.2f), R(0.8f, 1.4f), R(-0.2f, 0.2f)),
+            Life = R(1.0f, 1.8f),
+            Size = R(0.18f, 0.3f) * (0.8f + 0.5f * dark),
+            Spin = R(-1.2f, 1.2f),
+            Cloud = true,
+            Smoke = true,
+            Dark = dark,
+        });
+
     public void Ember(Vector3 pos) =>
         _list.Add(new P
         {
@@ -121,7 +146,7 @@ public sealed class Particles : IDisposable
                     p.Spin *= 0.5f;
                 }
             }
-            else p.Vel *= MathF.Exp((p.Cloud ? -1.6f : -2.5f) * dt);
+            else p.Vel *= MathF.Exp((p.Smoke ? -0.6f : p.Cloud ? -1.6f : -2.5f) * dt);
             if (p.Ember) p.Pos.X += MathF.Sin(p.Age * 7f + p.Spin) * 0.3f * dt;
             _list[i] = p;
         }
@@ -139,8 +164,8 @@ public sealed class Particles : IDisposable
             if (s <= 0.001f) continue;
             var m = Matrix4x4.CreateScale(s) * Matrix4x4.CreateRotationY(p.Age * p.Spin)
                     * (p.Shard ? Matrix4x4.CreateRotationX(p.Age * p.Spin * 0.7f) : Matrix4x4.Identity) * Matrix4x4.CreateTranslation(p.Pos);
-            items.Add(new DrawItem(p.Shard ? _shard : p.Ember ? _ember : p.Cloud ? _cloud : _dust, m,
-                                   p.Shard ? 0f : p.Ember ? 1f : p.Cloud ? 0.15f : 0.3f, CastShadow: false));
+            items.Add(new DrawItem(p.Shard ? _shard : p.Ember ? _ember : p.Smoke ? (p.Dark > 0.5f ? _smokeDark : _smoke) : p.Cloud ? _cloud : _dust, m,
+                                   p.Shard || p.Smoke ? 0f : p.Ember ? 1f : p.Cloud ? 0.15f : 0.3f, CastShadow: false));
         }
     }
 
@@ -150,5 +175,7 @@ public sealed class Particles : IDisposable
         _ember.Dispose();
         _cloud.Dispose();
         _shard.Dispose();
+        _smoke.Dispose();
+        _smokeDark.Dispose();
     }
 }

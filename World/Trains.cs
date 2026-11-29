@@ -224,6 +224,27 @@ public sealed class Trains : IDisposable
         }
     }
 
+    /// <summary>
+    /// Fari del treno su cui si viaggia: li accende e spegne il giocatore (tasto F, come in auto) finché è a bordo
+    /// (<see cref="Aboard"/>). Gli altri treni li accendono da soli quando fa buio.
+    /// </summary>
+    public bool Headlights;
+    /// <summary>Il giocatore è a bordo del treno <c>_ride</c> (lo dice il gioco a ogni fotogramma).</summary>
+    public bool Aboard;
+
+    /// <summary>I due fari del muso del treno su cui si viaggia (mondo): posizione e direzione del fascio.</summary>
+    public (Vector3 PosL, Vector3 PosR, Vector3 DirL, Vector3 DirR) RideHeadlights
+    {
+        get
+        {
+            var (c, d, len, _, s) = Cars(Ride).First();
+            var m = CarMatrix(c, d, len, s);
+            Vector3 P(float side) => Vector3.Transform(new Vector3(side * 0.58f, 1.05f, LocoLength * 0.5f + 0.05f), m);
+            Vector3 D(float side) => Vector3.Normalize(Vector3.TransformNormal(Vector3.Normalize(new Vector3(side * 0.05f, -0.09f, 1f)), m));
+            return (P(-1f), P(1f), D(-1f), D(1f));
+        }
+    }
+
     /// <summary>Lato della banchina rispetto alla carrozza (+1 destra della marcia), se il treno è fermo.</summary>
     public float PlatformSide => StoppedAt?.Side ?? 1f;
 
@@ -874,7 +895,9 @@ public sealed class Trains : IDisposable
                 continue;
             }
             items.Add(new DrawItem(loco ? _loco : _car, m, Area: area));
-            items.Add(new DrawItem(loco ? _locoGlow : _carGlow, m, 0.2f + 1.0f * night, CastShadow: false, Area: area));
+            // Fanali della locomotiva: quelli del treno su cui si viaggia li comanda il giocatore, gli altri si accendono col buio
+            float glowLevel = loco && Aboard && k == _ride ? (Headlights ? 0.6f + 1.2f * night : 0.05f) : 0.2f + 1.0f * night;
+            items.Add(new DrawItem(loco ? _locoGlow : _carGlow, m, glowLevel, CastShadow: false, Area: area));
         }
         }
 

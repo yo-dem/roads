@@ -223,6 +223,42 @@ public sealed class Car : IDisposable
         new(new Vector2(p.X, p.Z), new Vector2(MathF.Sin(yaw), MathF.Cos(yaw)), HalfWidth, HalfLength);
     public VehicleBox Box => BoxAt(Position, Yaw);
 
+    // ------------------------------------------------------------------ danni
+
+    /// <summary>
+    /// Vita dell'auto: 1 nuova, 0 da portare in officina. Gli urti la consumano (vedi <see cref="Damage"/>). Da metà in
+    /// giù l'auto perde potenza e fuma, sempre di più; a zero va pianissimo e ogni tanto sterza da sola.
+    /// </summary>
+    public float Health { get; private set; } = 1f;
+    public const float WornFrom = 0.5f;          // da qui in giù si perde potenza e si fuma
+    private const float MinPerformance = 0.12f;  // a vita zero: quota di velocità massima e spinta che resta
+    private const float DamageFrom = 1.5f;       // u/s: sotto questa velocità d'impatto niente danni
+    private const float DamagePerUnit = 0.025f;  // vita persa per ogni u/s d'impatto oltre DamageFrom
+    private const float Movable = 0.6f;          // gli oggetti che si spostano (rocce, cespugli, pali) fanno meno danni
+
+    /// <summary>Quanta potenza resta: piena fino a metà vita, poi cala linearmente fino a <see cref="MinPerformance"/>.</summary>
+    public float Performance => Health >= WornFrom ? 1f : Noise.Lerp(MinPerformance, 1f, Health / WornFrom);
+
+    /// <summary>Quanto è malridotta oltre la metà (0 a metà vita o più, 1 a vita zero): fumo e perdita di potenza.</summary>
+    public float Wear => Health >= WornFrom ? 0f : 1f - Health / WornFrom;
+
+    /// <summary>A vita zero l'auto ha bisogno di manutenzione.</summary>
+    public bool NeedsService => Health <= 0.001f;
+
+    /// <summary>Un urto a velocità <paramref name="impact"/> (u/s): toglie vita, in proporzione (<paramref name="scale"/> per gli urti più morbidi).</summary>
+    /// <summary>Test: vita di partenza.</summary>
+    public void SetHealthForTest(float health) => Health = Math.Clamp(health, 0f, 1f);
+
+    public void Damage(float impact, float scale = 1f)
+    {
+        float loss = MathF.Max(0f, impact - DamageFrom) * DamagePerUnit * scale;
+        if (loss > 0f) Health = MathF.Max(0f, Health - loss);
+    }
+
+    private static readonly Random DamageRng = new();
+    private float _pull, _pullTimer = 2f; // a vita zero: sterzata non comandata (verso e durata) e attesa della prossima
+    private float _engineSmoke; // attesa del prossimo sbuffo di fumo dal cofano
+
     /// <summary>Spinta ricevuta da un urto (velocità sul piano): si somma al rimbalzo e si smorza da sola.</summary>
     public void Shove(Vector2 velocity)
     {
@@ -248,6 +284,7 @@ public sealed class Car : IDisposable
         _speed = 0f;
         _travelYaw = Yaw;
         _stun = 1f;
+        Health = MathF.Max(0f, Health - 0.15f - 0.35f * Math.Clamp((v - before).Length() / 9f, 0f, 1f)); // preso dal treno
         Vector2 hit = v - before;
         // La rotazione viene dalla spinta in avanti del muso (quella di lato è l'auto che scivola via)
         SpinFrom(at, dir * (speed * TrainThrow * CarMass), TrainSpinMax);
@@ -371,6 +408,7 @@ public sealed class Car : IDisposable
         if (ObstacleNormal(world, tried, yaw) is not { } n) return false;
         float impact = -Vector3.Dot(velocity, n); // quanto si andava dritti contro l'ostacolo
         if (impact < BounceMinImpact) return false;
+        Damage(impact);
         // La marcia perde la parte diretta contro l'ostacolo (tutta se lo si prende in pieno, poca di striscio),
         // altrimenti continuerebbe a spingere l'auto contro il muro annullando il rimbalzo
         Vector3 drive = Dir(_travelYaw) * MathF.Sign(_speed);
@@ -408,6 +446,7 @@ public sealed class Car : IDisposable
                 {
                     fx.Shards(at, velocity, velocity.Length());
                     velocity *= 0.85f;
+                    Damage(4f, 0.5f); // sbarra spezzata: un colpetto
                     hardest = MathF.Max(hardest, 1.5f);
                     where = at;
                 }
@@ -416,7 +455,7 @@ public sealed class Car : IDisposable
             Vector2 before = velocity;
             float hit = world.PushMovables(c, HullRadius, ref velocity, CarMass, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
-            if (hit > 0f) SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass);
+            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit, Movable); } // rocce, cespugli, pali: più morbidi
         }
         // Gli altri veicoli (traffico e auto parcheggiate): si spostano o rimbalzano secondo la loro massa (un trattore
         // quasi non si muove); l'urto si calcola tra i rettangoli veri delle carrozzerie
@@ -425,7 +464,7 @@ public sealed class Car : IDisposable
             Vector2 before = velocity;
             float hit = traffic.PushBox(this, BoxAt(next, newYaw), ref velocity, CarMass, world, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
-            if (hit > 0f) SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass);
+            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit); } // contro un altro veicolo
             // Come contro un muro: per un attimo il gas non spinge, altrimenti annullerebbe subito il rimbalzo
             if (hit > BounceMinImpact) _stun = MathF.Max(_stun, Math.Clamp(hit * 0.07f, 0.25f, 0.7f));
         }
@@ -520,7 +559,7 @@ public sealed class Car : IDisposable
     {
         _time += dt;
         _idleShake = Noise.Lerp(_idleShake, EngineOn ? 1f : 0f, Noise.Damp(6f, dt));
-        float maxSpeed = slow ? MathF.Min(SlowSpeed, _topSpeed) : _topSpeed;
+        float maxSpeed = (slow ? MathF.Min(SlowSpeed, _topSpeed) : _topSpeed) * Performance; // malridotta, va più piano
 
         // --- Comandi: sterzo e gas. Niente aiuti: l'auto va dove la si guida.
         float wantSpeed = 0f;
@@ -530,6 +569,19 @@ public sealed class Car : IDisposable
         if (_steerLatch != 0f && MathF.Sign(drive.X) != _steerLatch) _steerLatch = 0f;
         if (_steerLatch != 0f) drive.X = 0f;
         _steerIn = Math.Clamp(drive.X, -1f, 1f);
+        // A vita zero, in marcia, ogni tanto lo sterzo tira da una parte da solo per un attimo (lo sterzo è da rifare)
+        if (NeedsService && MathF.Abs(_speed) > 0.3f)
+        {
+            _pullTimer -= dt;
+            if (_pullTimer <= 0f)
+            {
+                bool start = _pull == 0f;
+                _pull = start ? (DamageRng.Next(2) == 0 ? -1f : 1f) * (0.5f + 0.4f * DamageRng.NextSingle()) : 0f;
+                _pullTimer = start ? 0.35f + 0.5f * DamageRng.NextSingle() : 2f + 3f * DamageRng.NextSingle();
+            }
+            _steerIn = Math.Clamp(_steerIn + _pull, -1f, 1f);
+        }
+        else _pull = 0f;
         _gasIn = Math.Clamp(drive.Y, -1f, 1f);
         bool handbrake = Handbrake;
         // In derapata si sterza (e controsterza) di più: è così che la si guida
@@ -567,7 +619,7 @@ public sealed class Car : IDisposable
         // In avanti la spinta viene dal cambio: marcia, curva di coppia e pausa durante la cambiata
         float push = Accel;
         if (!braking && !coasting && wantSpeed > 0f && _speed >= -0.05f)
-            push = _shiftTimer > 0f ? 0f : GearPower[Gear - 1] * TorqueCurve(GearRpm(Gear));
+            push = _shiftTimer > 0f ? 0f : GearPower[Gear - 1] * TorqueCurve(GearRpm(Gear)) * Performance;
         // Freno tenuto premuto in corsa (in avanti): dopo un attimo le ruote si bloccano
         bool brakePedal = _gasIn < -0.1f && _speed > 0.3f;
         _brakeHold = brakePedal ? _brakeHold + dt : 0f;
@@ -738,6 +790,17 @@ public sealed class Car : IDisposable
             foreach (float sx in new[] { -0.42f, 0.42f })
                 foreach (float sz in new[] { -0.5f, 0.5f })
                     fx.Dust(Vector3.Transform(new Vector3(sx, 0.05f, sz), RootMatrix), 1);
+        }
+
+        // Malridotta (da metà vita in giù) fuma dal cofano: sbuffi sempre più fitti e scuri quanto più è rovinata
+        if (Wear > 0f)
+        {
+            _engineSmoke -= dt;
+            if (_engineSmoke <= 0f)
+            {
+                _engineSmoke = Noise.Lerp(0.7f, 0.06f, Wear) * (0.7f + 0.6f * DamageRng.NextSingle());
+                fx.Smoke(Vector3.Transform(new Vector3(0f, 0.42f, 0.42f), RootMatrix), Velocity, Wear);
+            }
         }
 
         // Sullo sterrato le gomme posteriori alzano polvere: più fitta e lunga con la velocità e in derapata
