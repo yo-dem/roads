@@ -201,6 +201,9 @@ public sealed class Car : IDisposable
     // ------------------------------------------------------------------ modello
 
     /// <summary>Mette l'auto, ferma, nel punto e nella direzione dati (test).</summary>
+    /// <summary>In bolla: niente pendenza del terreno, rollio o beccheggio (sulla pedana del meccanico, anche senza una ruota).</summary>
+    public void Straighten() => _slopePitch = _slopeRoll = _tilt = _roll = 0f;
+
     public void Place(Vector3 position, float yaw)
     {
         Position = position;

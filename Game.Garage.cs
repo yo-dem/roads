@@ -107,6 +107,7 @@ public sealed partial class Game
     {
         if (_garage is not { } g) return;
         _player.Place(GarageLocal(g, 0f, 0.035f, TurntableZ), g.Yaw + _garageYaw);
+        _player.Straighten(); // dritta e in bolla, anche se le manca una ruota
     }
 
     /// <summary>Nel garage, a ogni fotogramma: A/D (o la levetta del controller) girano la pedana; l'auto ci sta sopra.</summary>
