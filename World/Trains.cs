@@ -21,7 +21,7 @@ public sealed class Trains : IDisposable
     private const float ArmSpeed = 1.3f;      // radianti al secondo
 
     private readonly Railway _rail;
-    private readonly Mesh _loco, _car, _carGlow, _locoGlow, _post, _arm, _lamp, _interior, _interiorGlow;
+    private readonly Mesh _loco, _car, _carGlow, _locoGlow, _post, _arm, _lamp, _interior, _interiorGlow, _cab, _cabGlow;
     private readonly float _maxSpeed;
 
     /// <summary>Un treno: locomotiva e due carrozze. Sulla linea dell'isola ne girano più d'uno, nello stesso verso.</summary>
@@ -58,15 +58,17 @@ public sealed class Trains : IDisposable
             var t = _consists[k];
             if (t.At < 0 || t.Dwell <= 0.6f) continue;
             var st = _rail.Stations[t.At];
+            int carIndex = -1;
             foreach (var (c, d, len, loco, s) in Cars(t))
             {
+                carIndex++;
                 if (loco) continue;
                 Vector2 side = new(-d.Y, d.X), rel = p - c;
                 float along = Vector2.Dot(rel, d), across = Vector2.Dot(rel, side) * st.Side;
                 if (MathF.Abs(along) > len * 0.5f - 0.3f || across < HalfWidth - 0.1f || across > HalfWidth + 1.8f) continue;
                 Vector2 at = c + d * along + side * st.Side * HalfWidth;
                 door = new Vector3(at.X, _rail.TrackY(s, at) + 0.9f, at.Y);
-                if (!Inside) _ride = k;
+                if (!Inside) { _ride = k; RideCar = carIndex; }
                 return true;
             }
         }
@@ -135,11 +137,59 @@ public sealed class Trains : IDisposable
         return list.ToArray();
     }
 
-    /// <summary>Un cerchio di raggio <paramref name="r"/> (locale) sta sul pavimento libero della carrozza?</summary>
-    public static bool FreeInside(Vector2 p, float r)
+    // ------------------------------------------------------------------ da un vagone all'altro
+
+    /// <summary>
+    /// In quale vagone del treno si è: 0 la locomotiva (corridoio e cabina di guida), 1 e 2 le carrozze. Si passa dall'uno
+    /// all'altro camminando contro la porta d'intercomunicazione in fondo (vedi Game.RideTrain).
+    /// </summary>
+    public int RideCar = 1;
+    public bool InLoco => RideCar == 0;
+    public static int CarCount => Lengths.Length;
+
+    /// <summary>Fin dove si cammina in lungo, nel vagone (locomotiva o carrozza).</summary>
+    public static float EndOf(bool loco) => (loco ? LocoLength : CarLength) * 0.5f - 0.14f;
+
+    /// <summary>Mezza larghezza della porta d'intercomunicazione, al centro delle pareti di fondo.</summary>
+    public const float PassHalf = 0.2f;
+
+    /// <summary>
+    /// Nella locomotiva (locale, +Z verso il muso): dalla porta in coda un vestibolo, poi il corridoio a destra lungo
+    /// l'armadio dei macchinari, la parete della cabina con la sua porta, il sedile del macchinista e il banco di guida
+    /// sotto il parabrezza.
+    /// </summary>
+    public const float CabWall = 0.78f, DeskZ = 2.3f, CabDoorX0 = 0.2f, CabDoorX1 = 0.76f;
+    public static readonly Vector2 DriverSeat = new(-0.4f, 1.85f);
+
+    private static readonly (float X0, float Z0, float X1, float Z1)[] CabFurniture =
+    [
+        (-0.93f, -2.4f, 0.08f, CabWall),                  // armadio dei macchinari
+        (-0.93f, CabWall - 0.04f, CabDoorX0, CabWall + 0.04f), // parete della cabina, a sinistra della porta
+        (CabDoorX1, CabWall - 0.04f, 0.93f, CabWall + 0.04f),  // e a destra
+        (-0.93f, DeskZ, 0.93f, 3.0f),                     // banco di guida
+        (DriverSeat.X - 0.17f, DriverSeat.Y - 0.15f, DriverSeat.X + 0.17f, DriverSeat.Y + 0.15f), // sedile
+    ];
+
+    /// <summary>
+    /// Nella locomotiva, il punto (locale) è dentro una parete alta fino al soffitto, l'armadio dei macchinari o la
+    /// parete della cabina? Lì la camera non va: si ferma prima, tra quella e il personaggio.
+    /// </summary>
+    public static bool CameraBlocked(Vector2 p, bool loco)
     {
-        if (MathF.Abs(p.X) > WalkX - r + 0.07f || MathF.Abs(p.Y) > CabinEnd - r + 0.1f) return false;
-        foreach (var (x0, z0, x1, z1) in Furniture)
+        if (!loco) return false;
+        for (int i = 0; i < 3; i++)
+        {
+            var (x0, z0, x1, z1) = CabFurniture[i];
+            if (p.X > x0 - 0.04f && p.X < x1 + 0.04f && p.Y > z0 - 0.04f && p.Y < z1 + 0.04f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Un cerchio di raggio <paramref name="r"/> (locale) sta sul pavimento libero della carrozza?</summary>
+    public static bool FreeInside(Vector2 p, float r, bool loco = false)
+    {
+        if (MathF.Abs(p.X) > WalkX - r + 0.07f || MathF.Abs(p.Y) > EndOf(loco) - r + 0.1f) return false;
+        foreach (var (x0, z0, x1, z1) in loco ? CabFurniture : Furniture)
         {
             float cx = Math.Clamp(p.X, x0, x1), cz = Math.Clamp(p.Y, z0, z1);
             if ((p.X - cx) * (p.X - cx) + (p.Y - cz) * (p.Y - cz) < r * r) return false;
@@ -152,7 +202,7 @@ public sealed class Trains : IDisposable
     {
         get
         {
-            var (c, d, len, _, s) = Cars(Ride).ElementAt(1);
+            var (c, d, len, _, s) = Cars(Ride).ElementAt(RideCar);
             return CarMatrix(c, d, len, s);
         }
     }
@@ -165,7 +215,7 @@ public sealed class Trains : IDisposable
     {
         get
         {
-            var (c, d, _, _, s) = Cars(Ride).ElementAt(1);
+            var (c, d, _, _, s) = Cars(Ride).ElementAt(RideCar);
             return (new Vector3(c.X, _rail.TrackY(s, c) + 0.6f, c.Y), MathF.Atan2(d.X, d.Y));
         }
     }
@@ -179,7 +229,7 @@ public sealed class Trains : IDisposable
         spot = default;
         yaw = 0f;
         if (StoppedAt is not { } st) return false;
-        var (c, d, _, _, _) = Cars(Ride).ElementAt(1);
+        var (c, d, _, _, _) = Cars(Ride).ElementAt(RideCar);
         Vector2 out2 = new Vector2(-d.Y, d.X) * st.Side;
         Vector2 at = c + out2 * (HalfWidth + 0.9f);
         spot = new Vector3(at.X, Terrain.Height(at.X, at.Y) + Railway.PlatformHeight, at.Y);
@@ -213,6 +263,7 @@ public sealed class Trains : IDisposable
         (_loco, _locoGlow) = BuildLoco(gl);
         (_car, _carGlow) = BuildCarriage(gl);
         (_interior, _interiorGlow) = BuildInterior(gl);
+        (_cab, _cabGlow) = BuildCabInterior(gl);
         _post = BuildPost(gl);
         _arm = BuildArm(gl);
         var lb = new MeshBuilder();
@@ -547,15 +598,16 @@ public sealed class Trains : IDisposable
         int index = 0;
         foreach (var (c, d, len, loco, s) in Cars(_consists[k]))
         {
-            bool inside = Inside && k == _ride && index++ == 1;
+            bool inside = Inside && k == _ride && index == RideCar;
+            index++;
             if (!visible(c) && !inside) continue;
             var m = CarMatrix(c, d, len, s);
             var area = new Vector4(c.X - len, c.Y - len, c.X + len, c.Y + len);
             if (inside)
             {
                 // Vista da dentro: interno con i finestrini aperti (le pareti esterne coprirebbero tutto)
-                items.Add(new DrawItem(_interior, m));
-                items.Add(new DrawItem(_interiorGlow, m, 0.35f + 0.9f * night, CastShadow: false));
+                items.Add(new DrawItem(loco ? _cab : _interior, m));
+                items.Add(new DrawItem(loco ? _cabGlow : _interiorGlow, m, 0.35f + 0.9f * night, CastShadow: false));
                 continue;
             }
             items.Add(new DrawItem(loco ? _loco : _car, m, Area: area));
@@ -924,6 +976,114 @@ public sealed class Trains : IDisposable
         return (mb.Build(gl), glow.Build(gl));
     }
 
+    /// <summary>
+    /// L'interno della locomotiva, alla stessa scala delle carrozze: in coda la porta d'intercomunicazione e un
+    /// vestibolo, poi il corridoio lungo l'armadio dei macchinari (pannelli con le spie), la parete della cabina con la
+    /// porta e, davanti, la cabina di guida: sedile del macchinista, banco con tachimetro, spie e leve, e il parabrezza
+    /// aperto (si vede il binario davanti). Finestrini aperti anche sui fianchi della cabina.
+    /// </summary>
+    private static (Mesh, Mesh) BuildCabInterior(GL gl)
+    {
+        var mb = new MeshBuilder();
+        var glow = new MeshBuilder();
+        var wall = new Vector3(0.86f, 0.86f, 0.82f);
+        var floor = new Vector3(0.36f, 0.36f, 0.38f);
+        var green = new Vector3(0.18f, 0.46f, 0.32f);
+        var metal = new Vector3(0.62f, 0.64f, 0.68f);
+        var cabinet = new Vector3(0.55f, 0.58f, 0.6f);
+        var seatC = new Vector3(0.20f, 0.20f, 0.24f);
+        var desk = new Vector3(0.28f, 0.30f, 0.34f);
+        const float L = LocoLength, X = 0.93f, T = 0.04f;
+        float top = Top, back = -L * 0.5f, front = DeskZ + 0.62f;
+        const float Sill = 0.3f, Lintel = 0.72f;
+        Bogies(mb, L);
+
+        // Pavimento, soffitto e tetto
+        mb.AddBox(new Vector3(0, Floor - 0.06f, 0), new Vector3(X * 2f, 0.12f, L - 0.1f), floor);
+        mb.AddBox(new Vector3(0, top + 0.02f, (back + front) * 0.5f), new Vector3(X * 2f + T, 0.04f, front - back), wall * 0.96f);
+        mb.AddBox(new Vector3(0, top + 0.08f, (back + front) * 0.5f), new Vector3(X * 2f + 0.1f, 0.06f, front - back + 0.05f),
+                  new Vector3(0.45f, 0.47f, 0.5f));
+
+        // Parete di coda con la porta d'intercomunicazione (come nelle carrozze)
+        {
+            float z = back + T * 0.5f;
+            foreach (float sx in new[] { -1f, 1f })
+                mb.AddBox(new Vector3(sx * (X + 0.22f) * 0.5f, Floor + CeilingHeight * 0.5f, z), new Vector3(X - 0.22f, CeilingHeight, T), wall);
+            mb.AddBox(new Vector3(0, Floor + 0.82f, z), new Vector3(0.44f, 0.26f, T), wall);
+            mb.AddBox(new Vector3(0, Floor + 0.35f, z + 0.012f), new Vector3(0.42f, 0.7f, T), green);
+            mb.AddBox(new Vector3(0, Floor + 0.5f, z + 0.024f), new Vector3(0.16f, 0.16f, T * 0.5f), GlassC);
+        }
+
+        // Fianchi: pieni lungo la sala macchine, coi finestrini aperti nella cabina
+        foreach (float sd in new[] { -1f, 1f })
+        {
+            float x = sd * X;
+            mb.AddBox(new Vector3(x, Floor + Sill * 0.5f, (back + front) * 0.5f), new Vector3(T, Sill, front - back), wall);
+            mb.AddBox(new Vector3(x - sd * 0.01f, Floor + 0.1f, (back + front) * 0.5f), new Vector3(T, 0.2f, front - back), green);
+            mb.AddBox(new Vector3(x, (Floor + Lintel + top) * 0.5f, (back + front) * 0.5f), new Vector3(T, top - Floor - Lintel, front - back), wall);
+            mb.AddBox(new Vector3(x, Floor + (Sill + Lintel) * 0.5f, (back + CabWall) * 0.5f), new Vector3(T, Lintel - Sill, CabWall - back), wall);
+            mb.AddBox(new Vector3(x, Floor + (Sill + Lintel) * 0.5f, CabWall + 0.2f), new Vector3(T, Lintel - Sill, 0.4f), wall);
+            mb.AddBox(new Vector3(x, Floor + Sill, 1.65f), new Vector3(T * 3f, 0.025f, 1.3f), Dark);
+            mb.AddBox(new Vector3(x, Floor + Lintel, 1.65f), new Vector3(T * 3f, 0.025f, 1.3f), Dark);
+        }
+
+        // Armadio dei macchinari lungo il lato sinistro, con i pannelli e le spie
+        mb.AddBox(new Vector3((-X + 0.08f) * 0.5f, Floor + 0.42f, (-2.4f + CabWall) * 0.5f), new Vector3(X + 0.08f, 0.84f, CabWall + 2.4f), cabinet);
+        for (float z = -2.2f; z < CabWall - 0.2f; z += 0.55f)
+        {
+            mb.AddBox(new Vector3(0.085f, Floor + 0.45f, z + 0.25f), new Vector3(0.01f, 0.6f, 0.46f), cabinet * 0.85f);
+            mb.AddBox(new Vector3(0.09f, Floor + 0.45f, z + 0.46f), new Vector3(0.012f, 0.1f, 0.02f), Dark); // maniglia
+            glow.AddBox(new Vector3(0.092f, Floor + 0.68f, z + 0.12f), new Vector3(0.005f, 0.025f, 0.025f),
+                        ((int)(z * 10f) & 1) == 0 ? new Vector3(0.3f, 1f, 0.4f) : new Vector3(1f, 0.6f, 0.1f));
+        }
+        // Plafoniere del corridoio e della cabina
+        foreach (float z in new[] { -2.0f, -0.6f, 1.5f })
+            glow.AddBox(new Vector3(z < 1f ? 0.45f : 0f, top - 0.005f, z), new Vector3(0.25f, 0.01f, 0.35f), Lit);
+
+        // Parete della cabina, con la porta aperta sul corridoio
+        mb.AddBox(new Vector3((-X + CabDoorX0) * 0.5f, Floor + CeilingHeight * 0.5f, CabWall), new Vector3(X + CabDoorX0, CeilingHeight, T), wall);
+        mb.AddBox(new Vector3((CabDoorX1 + X) * 0.5f, Floor + CeilingHeight * 0.5f, CabWall), new Vector3(X - CabDoorX1, CeilingHeight, T), wall);
+        mb.AddBox(new Vector3((CabDoorX0 + CabDoorX1) * 0.5f, (Floor + 0.8f + top) * 0.5f, CabWall),
+                  new Vector3(CabDoorX1 - CabDoorX0, top - Floor - 0.8f, T), wall);
+
+        // Sedile del macchinista, rivolto al parabrezza
+        var ds = DriverSeat;
+        mb.AddPrism(new Vector3(ds.X, Floor, ds.Y), 0.03f, 0.03f, 0.15f, 6, metal);
+        mb.AddBox(new Vector3(ds.X, Floor + 0.18f, ds.Y), new Vector3(0.28f, 0.06f, 0.26f), seatC);
+        mb.AddBox(new Vector3(ds.X, Floor + 0.4f, ds.Y - 0.14f), new Vector3(0.28f, 0.4f, 0.05f), seatC * 1.1f);
+        mb.AddBox(new Vector3(ds.X, Floor + 0.55f, ds.Y - 0.12f), new Vector3(0.2f, 0.08f, 0.012f), new Vector3(0.85f, 0.85f, 0.82f));
+
+        // Banco di guida: corpo, piano inclinato coi quadranti e le spie, leve davanti al macchinista
+        mb.AddBox(new Vector3(0, Floor + 0.17f, (DeskZ + front) * 0.5f), new Vector3(X * 2f, 0.34f, front - DeskZ), desk);
+        Matrix4x4 keep = mb.Transform, keepGlow = glow.Transform;
+        mb.Transform = glow.Transform = Matrix4x4.CreateRotationX(-0.45f) * Matrix4x4.CreateTranslation(0, Floor + 0.38f, DeskZ + 0.18f);
+        mb.AddBox(Vector3.Zero, new Vector3(X * 2f, 0.03f, 0.4f), Dark);
+        foreach (float gx in new[] { -0.55f, -0.25f })   // tachimetro e manometro davanti al macchinista
+        {
+            glow.AddPrism(new Vector3(gx, 0.015f, 0f), 0.08f, 0.08f, 0.006f, 16, new Vector3(0.85f, 0.95f, 1f));
+            mb.AddBox(new Vector3(gx + 0.02f, 0.024f, -0.02f), new Vector3(0.012f, 0.004f, 0.07f), new Vector3(0.9f, 0.15f, 0.1f));
+        }
+        for (int i = 0; i < 6; i++)                      // spie
+            glow.AddBox(new Vector3(0.1f + i * 0.1f, 0.018f, 0.08f), new Vector3(0.04f, 0.004f, 0.03f),
+                        i % 3 == 0 ? new Vector3(1f, 0.25f, 0.15f) : i % 3 == 1 ? new Vector3(0.3f, 1f, 0.4f) : new Vector3(1f, 0.8f, 0.2f));
+        glow.AddBox(new Vector3(0.4f, 0.018f, -0.1f), new Vector3(0.3f, 0.004f, 0.12f), new Vector3(0.3f, 0.6f, 0.9f)); // schermo
+        mb.Transform = keep;
+        glow.Transform = keepGlow;
+        foreach (var (lx, c) in new[] { (-0.7f, new Vector3(0.85f, 0.15f, 0.1f)), (-0.1f, new Vector3(0.15f, 0.25f, 0.8f)) })
+        {
+            mb.AddBox(new Vector3(lx, Floor + 0.44f, DeskZ + 0.12f), new Vector3(0.02f, 0.14f, 0.02f), metal);  // manetta e freno
+            mb.AddBox(new Vector3(lx, Floor + 0.52f, DeskZ + 0.12f), new Vector3(0.05f, 0.04f, 0.05f), c);
+        }
+
+        // Davanti: parapetto sotto il parabrezza, montanti e fascia alta; il parabrezza è aperto
+        mb.AddBox(new Vector3(0, Floor + 0.2f, front + T * 0.5f), new Vector3(X * 2f, 0.4f, T), wall * 0.8f);
+        mb.AddBox(new Vector3(0, (Floor + 0.88f + top) * 0.5f, front + T * 0.5f), new Vector3(X * 2f, top - Floor - 0.88f, T), wall * 0.8f);
+        foreach (float px in new[] { -X, 0f, X })
+            mb.AddBox(new Vector3(px, Floor + 0.64f, front + T * 0.5f), new Vector3(0.05f, 0.5f, T * 1.5f), Dark);
+
+        return (mb.Build(gl), glow.Build(gl));
+    }
+
     private static Vector3 Glass() => GlassC;
 
     /// <summary>Palo del passaggio a livello: croce di Sant'Andrea, due luci, base della sbarra. Guarda verso -Z.</summary>
@@ -960,7 +1120,7 @@ public sealed class Trains : IDisposable
     public void Dispose()
     {
         _loco.Dispose(); _locoGlow.Dispose(); _car.Dispose(); _carGlow.Dispose();
-        _post.Dispose(); _arm.Dispose(); _lamp.Dispose(); _interior.Dispose(); _interiorGlow.Dispose();
+        _post.Dispose(); _arm.Dispose(); _lamp.Dispose(); _interior.Dispose(); _interiorGlow.Dispose(); _cab.Dispose(); _cabGlow.Dispose();
         if (Current == this) Current = null;
     }
 }

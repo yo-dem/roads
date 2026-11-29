@@ -55,6 +55,7 @@ public sealed class DebugOptions
     public Roads.Characters.BodyStyle? BodyStyle; // il traffico ha solo questa carrozzeria (test)
     public bool AimPole;           // l'auto parte puntata contro il palo abbattibile più vicino (test)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
+    public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
     public List<(Vector2 Move, float Until)> Moves { get; } = new(); // WASD simulati: X = A/D, Y = S/W (test)
     public List<(float PixelsPerSecond, float Until)> MouseSteer { get; } = new(); // mouse simulato in auto (test)
@@ -691,6 +692,7 @@ public sealed partial class Game : IDisposable
                 _seat = -1;
                 _cabin = new Vector2(0f, Trains.DoorZ - 0.15f);
                 _cabinYaw = _cabinLook = MathF.PI;
+                if (_debug.FaceHead) _cabinYaw = _cabinLook = 0f;
                 _cabinTilt = CabinTiltRest;
                 _kid.SizeScale = Trains.InsideScale; // dentro si è più piccoli: la carrozza diventa grande
                 if (_trains != null) _trains.Inside = true;
@@ -1386,7 +1388,7 @@ public sealed partial class Game : IDisposable
                 _lookPan = _lookTilt = 0f;
                 return;
             }
-            if (_cabin.Y > Trains.DoorZ - 0.35f && _trains.AlightPoint(out var spot, out float yaw))
+            if (!_trains.InLoco && _cabin.Y > Trains.DoorZ - 0.35f && _trains.AlightPoint(out var spot, out float yaw))
             {
                 var m = _trains.RideMatrix;
                 _kid.SizeScale = 1f;
@@ -1675,6 +1677,7 @@ public sealed partial class Game : IDisposable
     /// </summary>
     private int NearSeat()
     {
+        if (_trains?.InLoco == true) return -1; // in locomotiva i posti delle carrozze non ci sono
         int best = -1;
         float bestD = 0.62f;
         Vector2 aim = _cabin + new Vector2(MathF.Sin(_cabinYaw), MathF.Cos(_cabinYaw)) * 0.2f;
@@ -1749,7 +1752,25 @@ public sealed partial class Game : IDisposable
         const float r = Villager.Radius * k;
         _kid.SizeScale = k;
         if (jump) _kid.Jump();
-        _kid.WalkInside(dt, move, slow, run && !slow, p => Trains.FreeInside(p, r), ref _cabin, ref _cabinYaw);
+        bool loco = _trains.InLoco;
+        _kid.WalkInside(dt, move, slow, run && !slow, p => Trains.FreeInside(p, r, loco), ref _cabin, ref _cabinYaw);
+        // Contro la porta d'intercomunicazione in fondo si passa nel vagone accanto: avanti verso la locomotiva (fino
+        // alla cabina di guida), indietro fino all'ultima carrozza. Si entra appena oltre la porta, nella stessa direzione
+        float limit = Trains.EndOf(loco) - r + 0.1f;
+        if (MathF.Abs(_cabin.X) < Trains.PassHalf)
+        {
+            int to = _cabin.Y > limit - 0.03f && move.Y > 0.3f ? _trains.RideCar - 1
+                   : _cabin.Y < -limit + 0.03f && move.Y < -0.3f ? _trains.RideCar + 1 : -1;
+            if (to >= 0 && to < Trains.CarCount)
+            {
+                bool forward = to < _trains.RideCar;
+                _trains.RideCar = to;
+                float end = Trains.EndOf(_trains.InLoco) - r + 0.1f;
+                _cabin = new Vector2(_cabin.X, forward ? -end + 0.12f : end - 0.12f);
+                m = _trains.RideMatrix;
+                Console.WriteLine(_trains.InLoco ? "In locomotiva" : $"Carrozza {_trains.RideCar}");
+            }
+        }
         _kid.Position = W(_cabin.X, Trains.Floor + _kid.Air, _cabin.Y);
         _kid.Yaw = carYaw + _cabinYaw;
 
@@ -1762,7 +1783,20 @@ public sealed partial class Game : IDisposable
         Vector2 pivot = _cabin + look2 * ahead;
         Vector2 back = pivot - look2 * (arm * MathF.Cos(tilt));
         back.X = Math.Clamp(back.X, -Trains.WalkX + 0.02f, Trains.WalkX - 0.02f);
-        back.Y = Math.Clamp(back.Y, -Trains.CabinEnd, Trains.CabinEnd);
+        float camEnd = Trains.EndOf(_trains.InLoco);
+        back.Y = Math.Clamp(back.Y, -camEnd, camEnd);
+        // In locomotiva la camera si ferma prima della parete della cabina e dell'armadio dei macchinari
+        if (_trains.InLoco)
+        {
+            Vector2 span = back - _cabin;
+            float len = span.Length();
+            for (float t = 0.04f; t <= len; t += 0.03f)
+                if (Trains.CameraBlocked(_cabin + span * (t / len), true))
+                {
+                    back = _cabin + span * (MathF.Max(t - 0.06f, 0f) / len);
+                    break;
+                }
+        }
         float camY = Math.Clamp(headY + arm * MathF.Sin(tilt), 0.07f, Trains.CeilingHeight - 0.06f);
         // Guardando in su il punto guardato sale anche lui: si vedono portapacchi e soffitto
         float targetY = headY + MathF.Max(0f, -tilt) * 1.3f;
@@ -1776,12 +1810,14 @@ public sealed partial class Game : IDisposable
     /// <summary>Nel titolo, in treno: cosa si può fare, dove si è fermi e quando si riparte.</summary>
     private string TrainStatus()
     {
-        string where = _trains?.StoppedAt is { } st ? $"fermi a {st.Name} (si riparte tra {_trains.DepartsIn:F0} s)" : "in viaggio";
+        string where = (_trains?.InLoco == true ? "locomotiva, " : $"carrozza {_trains?.RideCar}, ")
+            + (_trains?.StoppedAt is { } st ? $"fermi a {st.Name} (si riparte tra {_trains.DepartsIn:F0} s)" : "in viaggio");
         string hint = _farView ? "visuale dall'alto: 1 per tornare dentro la carrozza"
             : _seat >= 0 ? "seduti: mouse per guardare, E per alzarsi"
             : NearSeat() >= 0 ? "E per sedersi"
-            : _cabin.Y > Trains.DoorZ - 0.35f && _trains?.StoppedAt != null ? "E per scendere"
-            : "WASD o frecce per camminare, Shift per correre, mouse per guardare; le porte nel vestibolo davanti";
+            : _trains?.InLoco != true && _cabin.Y > Trains.DoorZ - 0.35f && _trains?.StoppedAt != null ? "E per scendere"
+            : _trains?.InLoco == true ? "in locomotiva: davanti la cabina di guida, la porta in coda torna alle carrozze"
+            : "WASD o frecce per camminare, Shift per correre, mouse per guardare; le porte per scendere nel vestibolo davanti, quelle verdi in fondo portano alle altre carrozze";
         return $"  |  in treno, {where}  |  {hint}";
     }
 
