@@ -336,8 +336,46 @@ public sealed partial class Zone : IDisposable
             UpTriangle(mb, c, ring[i], ring[(i + 1) % ring.Count], color);
         if (n.Piazza)
         {
-            // Lastricato a cerchi al centro della piazza (dentro il poligono)
-            float r0 = n.Trim.Min() * 0.62f;
+            // Lastricato a cerchi al centro della piazza, dentro il poligono: non più grande della distanza dal centro al
+            // lato più vicino (tra due strade quasi opposte il lato è dritto e vicino al centro, mentre le strade
+            // finiscono lontano: col solo Trim il cerchio usciva dal poligono, oltre il marciapiede, sul prato)
+            // I cerchi vanno nel punto della piazza più lontano dai lati (il cerchio più grande che ci sta), non per forza
+            // al centro dell'incrocio: si cerca su una griglia dentro il poligono
+            float Room(Vector2 at)
+            {
+                float best = float.MaxValue;
+                for (int i = 0; i < ring.Count; i++)
+                {
+                    Vector2 p = new(ring[i].X - at.X, ring[i].Z - at.Y), q = new(ring[(i + 1) % ring.Count].X - at.X, ring[(i + 1) % ring.Count].Z - at.Y);
+                    Vector2 pq = q - p;
+                    float t = pq.LengthSquared() > 1e-6f ? Math.Clamp(-Vector2.Dot(p, pq) / pq.LengthSquared(), 0f, 1f) : 0f;
+                    best = MathF.Min(best, (p + pq * t).Length());
+                }
+                return best;
+            }
+            bool InPoly(Vector2 at) // (il poligono è a stella attorno al centro: dentro se in uno dei suoi spicchi)
+            {
+                for (int i = 0; i < ring.Count; i++)
+                {
+                    Vector2 a = new(c.X, c.Z), b = new(ring[i].X, ring[i].Z), d = new(ring[(i + 1) % ring.Count].X, ring[(i + 1) % ring.Count].Z);
+                    float s1 = Cross(b - a, at - a), s2 = Cross(d - b, at - b), s3 = Cross(a - d, at - d);
+                    if ((s1 >= 0f && s2 >= 0f && s3 >= 0f) || (s1 <= 0f && s2 <= 0f && s3 <= 0f)) return true;
+                }
+                return false;
+            }
+            static float Cross(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
+            Vector2 spot = new(c.X, c.Z);
+            float inner = Room(spot), reach = n.Trim.Max();
+            for (float gx = -reach; gx <= reach; gx += 0.4f)
+                for (float gz = -reach; gz <= reach; gz += 0.4f)
+                {
+                    var at = new Vector2(c.X + gx, c.Z + gz);
+                    if (!InPoly(at)) continue;
+                    float room = Room(at);
+                    if (room > inner) { inner = room; spot = at; }
+                }
+            c = new Vector3(spot.X, top, spot.Y);
+            float r0 = MathF.Min(n.Trim.Min() * 0.62f, inner - 0.35f);
             mb.AddDisc(c + new Vector3(0, 0.006f, 0), r0, 18, color * 0.86f);
             mb.AddDisc(c + new Vector3(0, 0.010f, 0), r0 * 0.82f, 18, color * 1.04f);
             mb.AddDisc(c + new Vector3(0, 0.014f, 0), r0 * 0.25f, 12, color * 0.8f);
