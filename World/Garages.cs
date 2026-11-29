@@ -8,7 +8,7 @@ namespace Roads.World;
 /// </summary>
 public sealed class GarageSite
 {
-    public required string Name { get; init; }
+    public required string Name { get; set; }
     /// <summary>Centro della pianta (mondo, sul piano).</summary>
     public Vector2 Center;
     /// <summary>Rotazione: il lato +Z del capannone (quello con l'ingresso) guarda la strada.</summary>
@@ -74,19 +74,38 @@ public static class Garages
                 Vector2 want = town.Pos + new Vector2(MathF.Cos(a), MathF.Sin(a)) * reach;
                 if (Best(net, map, want, town.City ? 90f : 55f) is { } site)
                 {
-                    // In città, col nome della parte in cui sta (la direzione dominante dal centro; nord = -Z)
-                    Vector2 off = site.Center - town.Pos;
-                    string part = MathF.Abs(off.X) > MathF.Abs(off.Y) ? (off.X > 0f ? "Est" : "Ovest") : (off.Y > 0f ? "Sud" : "Nord");
                     Sites.Add(new GarageSite
                     {
-                        Name = $"Officina di {town.Name}" + (count > 1 ? $" {part}" : ""),
+                        Name = $"Officina di {town.Name}",
                         Center = site.Center, Yaw = site.Yaw, Facing = site.Facing, Door = site.Door,
                     });
                 }
                 else Console.WriteLine($"Officina: nessun posto libero a {town.Name}");
             }
+            NameParts(town);
         }
         foreach (var g in Sites) Console.WriteLine($"  {g.Name} a {g.Center.X:F0}, {g.Center.Y:F0}");
+    }
+
+    /// <summary>
+    /// Se il centro abitato ha più officine, ognuna prende il nome della parte in cui sta: la direzione dominante dal
+    /// centro (nord = -Z). Se due finiscono dalla stessa parte (in qualunque mappa può capitare) si distinguono con
+    /// l'altra direzione ("Est Nord", "Est Sud"); se nemmeno così bastano, col numero.
+    /// </summary>
+    private static void NameParts(Settlement town)
+    {
+        var mine = Sites.Where(g => g.Name == $"Officina di {town.Name}").ToList();
+        if (mine.Count < 2) return;
+        static string Main(Vector2 o) => MathF.Abs(o.X) > MathF.Abs(o.Y) ? (o.X > 0f ? "Est" : "Ovest") : (o.Y > 0f ? "Sud" : "Nord");
+        static string Minor(Vector2 o) => MathF.Abs(o.X) > MathF.Abs(o.Y) ? (o.Y > 0f ? "Sud" : "Nord") : (o.X > 0f ? "Est" : "Ovest");
+        var names = mine.Select(g => Main(g.Center - town.Pos)).ToList();
+        var clash = names.Select(n => names.Count(m => m == n) > 1).ToList(); // (decisi prima di cambiare i nomi)
+        for (int i = 0; i < mine.Count; i++)
+            if (clash[i]) names[i] += " " + Minor(mine[i].Center - town.Pos);
+        var same = names.ToList(); // (numeri decisi sui nomi di prima)
+        for (int i = 0; i < mine.Count; i++)
+            if (same.Count(n => n == same[i]) > 1) names[i] += $" {same.Take(i + 1).Count(n => n == same[i])}";
+        for (int i = 0; i < mine.Count; i++) mine[i].Name = $"Officina di {town.Name} {names[i]}";
     }
 
     /// <summary>Il posto libero lungo una via asfaltata più vicino a <paramref name="want"/>, entro <paramref name="range"/>.</summary>
