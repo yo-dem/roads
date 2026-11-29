@@ -1,0 +1,81 @@
+# ==========================================================================================
+#  Mappa di Roads (seconda isola, tasto 4) — si modifica con un editor di testo (in futuro: con l'editor apposito)
+# ==========================================================================================
+#
+#  Sotto [mappa] c'è la griglia. Ogni cella è un quadrato di territorio (96 x 96 unità) e sta
+#  nelle colonne e righe PARI del testo. La lettera della cella dice com'è il territorio:
+#
+#     ~  mare            p  prato          f  bosco fiorito
+#     a  bosco d'autunno n  valle innevata
+#
+#  I territori sfumano l'uno nell'altro a metà strada tra le celle; il mare forma la costa.
+#  In alto c'è il nord.
+#
+#  Le STRADE non si disegnano: le traccia il gioco. Si mettono solo i centri abitati e i
+#  punti di riferimento, con un simbolo della legenda in qualunque posizione della griglia
+#  (anche tra le celle, negli spazi). Il gioco poi costruisce:
+#     - la città: un reticolo di vie e incroci, palazzi alti al centro e villette in periferia
+#     - i paesi: via principale verso la città, una via dietro, la piazza, case basse
+#     - le statali asfaltate che dai paesi portano in città
+#     - gli sterrati tra un paese e l'altro (attraverso i boschi), verso le cascine sparse
+#       in campagna e verso ogni punto di riferimento
+#  I paesi si spostano un poco da soli se dove li si mette c'è un fiume o la costa.
+#
+#  Voci:
+#     partenza: colonna, riga   la cella vicino a cui si parte (contate da 0 in alto a
+#                               sinistra); l'auto parte sulla strada più vicina, verso la città
+#     fiumi: colonna, ...       colonne con un fiume nord-sud (sulle strade nasce un ponte)
+#     ferrovia: linea           la ferrovia fa il giro dell'isola: una stazione per paese, due in
+#                               città, fermate ai punti di riferimento, sopraelevata in città e
+#                               sui fiumi (senza: l'anello attorno alla città)
+#     X = tipo : Nome           legenda dei simboli
+#                               tipi: città (una sola), paese,
+#                                     faro, mulino, castello, torre, antenna, campanile
+# ==========================================================================================
+
+nome: Isola dei Binari
+partenza: 3, 4
+fiumi: 5, 10
+ferrovia: linea
+
+C = città : Ponteferro
+1 = paese : Neviera
+2 = paese : Castelrosso
+3 = paese : Pratolargo
+4 = paese : Capo Levante
+5 = paese : Marina Bassa
+6 = paese : Fioralba
+
+A = antenna : Ripetitore della Neviera
+K = castello : Rocca dei Faggi
+M = mulino : Mulino del Piano
+T = torre : Torre dell'acqua di Pratolargo
+B = campanile : Campanile di San Rocco
+F = faro : Faro di Punta Bassa
+
+[mappa]
+~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~
+
+~ ~ ~ n A n n a a a ~ ~ ~ ~ ~
+
+~ ~ n 1 n n a a 2 a a ~ ~ ~ ~
+
+~ ~ n n p p K a a a a p ~ ~ ~
+
+~ p p p p p p p a a p p p ~ ~
+
+~ p p p p p p p p p p p 3 p ~
+
+~ ~ p p p p p C p p p p p p ~
+                       T
+~ ~ f p p p p p B p p p p p ~
+      6
+~ ~ f f p p p p p pMp p 4 p ~
+
+~ ~ f f f p p p p p p p p ~ ~
+
+~ ~ ~ f f p p 5 p p p p ~ ~ ~
+                    F
+~ ~ ~ ~ p p p p ~ p p ~ ~ ~ ~
+
+~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~

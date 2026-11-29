@@ -89,7 +89,7 @@ public sealed partial class Zone
             float top = RoadSurface(e, s, offset); // la lastra d'asfalto lì (senza il rialzo)
             // Asciutto e, per lo spartitraffico, non sui binari (lì si apre); il pezzo di bordo si decide dopo
             bool ok = y > WaterY + 0.2f
-                      && (height <= 0f || Railway.Current.Distance(WX(c.X), WZ(c.Z)) > Railway.BallastHalf + 1f);
+                      && (height <= 0f || Railway.Current.GroundDistance(WX(c.X), WZ(c.Z)) > Railway.BallastHalf + 1f);
             // Sopra l'asfalto (che tra i suoi vertici è piatto) e sopra il terreno (che lì sotto può fare una gobba):
             // la vernice non sparisce mai sotto la lastra
             right.Y = left.Y = MathF.Max(y, top) + lift;

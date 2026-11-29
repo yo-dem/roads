@@ -506,6 +506,8 @@ public sealed partial class Game
         {
             Vector2 a = rail.Points[i], b = rail.Points[(i + 3) % n];
             if (!show(a)) continue;
+            // La sopraelevata: un bordo grigio chiaro più largo (il viadotto) attorno al binario
+            if (rail.Deck(i) >= 1f) seg(toScreen(a), toScreen(b), 5.4f * k, new Vector4(0.72f, 0.70f, 0.66f, 1f));
             seg(toScreen(a), toScreen(b), 3.2f * k, new Vector4(0.2f, 0.2f, 0.24f, 1f));
             if ((i / 3) % 2 == 0) seg(toScreen(a), toScreen(b), 1.3f * k, new Vector4(0.95f, 0.95f, 0.95f, 1f));
         }

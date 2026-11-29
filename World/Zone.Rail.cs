@@ -35,6 +35,15 @@ public sealed partial class Zone
         Vector3 b0 = RailLocal(rail, s1, offset - width * 0.5f), b1 = RailLocal(rail, s1, offset + width * 0.5f);
         float ya = HeightLocal((a0.X + a1.X) * 0.5f, (a0.Z + a1.Z) * 0.5f) + top;
         float yb = HeightLocal((b0.X + b1.X) * 0.5f, (b0.Z + b1.Z) * 0.5f) + top;
+        RailStripAt(mb, rail, s0, s1, offset, width, ya, yb, sideDrop, color, side);
+    }
+
+    /// <summary>Come <see cref="RailStrip"/>, ma alle quote date (sulla sopraelevata); con <paramref name="under"/> anche la faccia di sotto.</summary>
+    private void RailStripAt(MeshBuilder mb, Railway rail, float s0, float s1, float offset, float width, float ya, float yb,
+                             float sideDrop, Vector3 color, Vector3 side, bool under = false)
+    {
+        Vector3 a0 = RailLocal(rail, s0, offset - width * 0.5f), a1 = RailLocal(rail, s0, offset + width * 0.5f);
+        Vector3 b0 = RailLocal(rail, s1, offset - width * 0.5f), b1 = RailLocal(rail, s1, offset + width * 0.5f);
         a0.Y = a1.Y = ya;
         b0.Y = b1.Y = yb;
         var down = new Vector3(0, sideDrop, 0);
@@ -43,6 +52,7 @@ public sealed partial class Zone
         mb.AddQuad(b1 - down, a1 - down, a1, b1, side);
         mb.AddQuad(b0 - down, a0 - down, a0, b0, side); // l'altra faccia (si vede da entrambi i lati)
         mb.AddQuad(a1 - down, b1 - down, b1, a1, side);
+        if (under) mb.AddQuad(a0 - down, b0 - down, b1 - down, a1 - down, side * 0.8f);
     }
 
     /// <summary>Il binario nel pezzo.</summary>
@@ -63,6 +73,11 @@ public sealed partial class Zone
             float s0 = k * step, s1 = s0 + step;
             if (!MidInZone(rail, s0, s1)) continue;
             Vector3 mid = RailLocal(rail, (s0 + s1) * 0.5f, 0f);
+            if (rail.Deck((s0 + s1) * 0.5f) > 0f)
+            {
+                BuildViaduct(mb, rail, s0, s1);
+                continue;
+            }
             if (HeightLocal(mid.X, mid.Z) < WaterY + 0.15f) continue;
             bool onRoad = PathDistance(mid.X, mid.Z) < PathHalf + 0.4f;
             if (onRoad)
@@ -83,6 +98,75 @@ public sealed partial class Zone
             mb.Transform = old;
             foreach (float g in new[] { -Railway.Gauge, Railway.Gauge })
                 RailStrip(mb, rail, s0, s1, g, 0.09f, Railway.RailTop, Railway.RailTop - Railway.BallastTop, Steel * 1.1f, Steel * 0.7f);
+        }
+    }
+
+    private static readonly Vector3 Concrete = new(0.70f, 0.68f, 0.64f);
+    private static readonly Vector3 Embankment = new(0.50f, 0.46f, 0.38f);
+
+    /// <summary>
+    /// Un passo di binario in alto: sulle rampe un terrapieno col muro di sostegno, più su l'impalcato di cemento coi
+    /// parapetti (con la faccia di sotto: ci si passa sotto). Sopra, massicciata, traversina e rotaie come a terra.
+    /// </summary>
+    private void BuildViaduct(MeshBuilder mb, Railway rail, float s0, float s1)
+    {
+        float GroundAt(float s)
+        {
+            var p = RailLocal(rail, s, 0f);
+            return HeightLocal(p.X, p.Z);
+        }
+        float ya = rail.Bed(s0, GroundAt(s0)), yb = rail.Bed(s1, GroundAt(s1));
+        float sm = (s0 + s1) * 0.5f, lift = rail.Lift(sm);
+        if (lift < 1.5f)
+        {
+            // Rampa bassa: terrapieno con i fianchi di cemento fino a terra
+            RailStripAt(mb, rail, s0, s1, 0f, Railway.DeckHalf * 2f, ya, yb, lift + 0.4f, Concrete * 0.95f, Embankment);
+        }
+        else
+        {
+            RailStripAt(mb, rail, s0, s1, 0f, Railway.DeckHalf * 2f, ya, yb, Railway.DeckThick, Concrete, Concrete * 0.78f, under: true);
+            // Trave sotto l'impalcato (più stretta): da sotto si vede lo spessore
+            RailStripAt(mb, rail, s0, s1, 0f, Railway.DeckHalf * 1.1f, ya - Railway.DeckThick, yb - Railway.DeckThick, 0.35f,
+                        Concrete * 0.85f, Concrete * 0.7f, under: true);
+        }
+        foreach (float side in new[] { -1f, 1f })
+            RailStripAt(mb, rail, s0, s1, side * (Railway.DeckHalf - 0.09f), 0.18f, ya + 0.5f, yb + 0.5f, 0.5f, Concrete * 1.05f, Concrete * 0.85f);
+        RailStripAt(mb, rail, s0, s1, 0f, Railway.BallastHalf * 2f, ya + Railway.BallastTop, yb + Railway.BallastTop, Railway.BallastTop,
+                    Gravel, Gravel * 0.82f);
+        Vector3 sc = RailLocal(rail, sm, 0f);
+        Vector2 t = rail.Tangent(sm);
+        sc.Y = (ya + yb) * 0.5f + Railway.BallastTop + 0.03f;
+        Matrix4x4 old = mb.Transform;
+        mb.Transform = Matrix4x4.CreateRotationY(MathF.Atan2(t.X, t.Y)) * Matrix4x4.CreateTranslation(sc) * old;
+        mb.AddBox(Vector3.Zero, new Vector3(1.55f, 0.07f, 0.24f), Sleeper);
+        mb.Transform = old;
+        foreach (float g in new[] { -Railway.Gauge, Railway.Gauge })
+            RailStripAt(mb, rail, s0, s1, g, 0.09f, ya + Railway.RailTop, yb + Railway.RailTop, Railway.RailTop - Railway.BallastTop,
+                        Steel * 1.1f, Steel * 0.7f);
+    }
+
+    /// <summary>I piloni della sopraelevata che cadono nel pezzo: dal terreno (o dal fondo del fiume) all'impalcato.</summary>
+    private void BuildPillars(MeshBuilder mb)
+    {
+        var rail = Railway.Current;
+        if (!rail.HasViaduct) return;
+        foreach (var pl in rail.Pillars)
+        {
+            var p = new Vector3(pl.Pos.X - Origin.X, 0f, pl.Pos.Y - Origin.Z);
+            if (!InZone(p, 0f)) continue;
+            float ground = MathF.Min(HeightLocal(p.X, p.Z), 0f) - 0.4f;
+            float top = rail.Bed(pl.S, HeightLocal(p.X, p.Z)) - Railway.DeckThick - 0.35f;
+            if (top <= ground + 0.5f) continue;
+            Vector2 t = rail.Tangent(pl.S);
+            Matrix4x4 old = mb.Transform;
+            mb.Transform = Matrix4x4.CreateRotationY(MathF.Atan2(t.X, t.Y)) * Matrix4x4.CreateTranslation(p.X, 0f, p.Z) * old;
+            mb.BeginObject();
+            float h = top - ground;
+            mb.AddBox(new Vector3(0f, ground + h * 0.5f, 0f), new Vector3(Railway.PillarHalf * 2f, h, Railway.PillarHalf * 2f), Concrete * 0.92f);
+            // Pulvino in cima, largo quanto la trave
+            mb.AddBox(new Vector3(0f, top - 0.2f, 0f), new Vector3(Railway.DeckHalf * 1.5f, 0.4f, Railway.PillarHalf * 2.4f), Concrete * 0.86f);
+            mb.EndObject();
+            mb.Transform = old;
         }
     }
 

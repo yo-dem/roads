@@ -20,6 +20,8 @@ public sealed class GameMap
     public static GameMap Current { get; private set; } = null!;
 
     public string Name { get; private set; } = "Isola";
+    /// <summary>La ferrovia è la linea che fa il giro dell'isola (voce "ferrovia: linea"), non l'anello della città.</summary>
+    public bool RailLine { get; private set; }
     public int MinI { get; private set; }
     public int MinJ { get; private set; }
     public int MaxI => MinI + _w - 1;
@@ -132,6 +134,9 @@ public sealed class GameMap
                             var p = value.Split(',').Select(s => int.Parse(s.Trim())).ToArray();
                             (startCol, startRow) = (p[0], p[1]);
                             break;
+                        case "ferrovia":
+                            map.RailLine = value.Trim().ToLowerInvariant() is "linea" or "isola";
+                            break;
                         case "fiumi":
                             riverCols.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => int.Parse(s.Trim())));
                             break;
@@ -200,7 +205,9 @@ public sealed class GameMap
 
         // 3. Le strade, tracciate dal gioco
         RoadBuilder.Build(net, map);
-        Railway.Current = Railway.Build(net, map); // la ferrovia della città, dopo le strade
+        // La ferrovia, dopo le strade: l'anello della città o la linea dell'isola
+        Railway.Current = map.RailLine ? Railway.BuildLine(net, map) : Railway.Build(net, map);
+        Railway.Current.ComputeDeck(); // le quote della sopraelevata (il terreno lungo il binario dipende dal binario)
         RoadBuilder.ConnectStations(net, map, Railway.Current); // e una via che porta a ogni stazione
         var gaps = net.FindGaps();
         if (gaps.Count > 0)

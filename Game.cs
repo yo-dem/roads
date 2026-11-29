@@ -156,6 +156,9 @@ public sealed partial class Game : IDisposable
             if (key is Key.Number1 or Key.Keypad1) _farView = false;
             if (key is Key.Number2 or Key.Keypad2) _farView = true;
             if (key == Key.V) _farView = !_farView;
+            // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
+            if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
+            if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
             if (key == Key.F && !_onFoot) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
             if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
             if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
@@ -220,9 +223,7 @@ public sealed partial class Game : IDisposable
         _day = new DayCycle(_debug.Hour ?? StartHour);
 
         // La mappa disegnata a mano va caricata prima di generare qualunque pezzo di territorio
-        var map = GameMap.Load(_debug.Map ?? Path.Combine(AppContext.BaseDirectory, "Assets", "Maps", "isola.txt"));
-        Console.WriteLine($"Mappa: {map.Name} ({map.MaxI - map.MinI + 1} x {map.MaxJ - map.MinJ + 1} celle, "
-                          + $"{map.Landmarks.Count} punti di riferimento)");
+        LoadMap(_debug.Map ?? MapFile("isola.txt"));
         _bigMap = _debug.BigMap;
         _waypoint = _debug.Waypoint;
         if (_debug.VerifyRoads)
@@ -276,15 +277,7 @@ public sealed partial class Game : IDisposable
             return;
         }
 
-        // Si parte sulla strada più vicina alla cella di partenza (o al punto chiesto dai test), rivolti verso la città
-        var (start, startYaw) = StartOnRoad(_debug.Start ?? Vector2.Zero);
-        _world = new WorldMap(_gl, start);
-        if (_debug.PreSpawn > 0) _world.PreSpawn(_debug.PreSpawn);
         _particles = new Particles(_gl);
-        _trains = new Trains(_gl, Railway.Current);
-        _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic || _debug.TrainHitTraffic, TrackOverlap = _debug.Shots.Count > 0,
-                                     Reckless = _debug.Reckless };
-        _peds = new Pedestrians(_gl);
         // Lenti accese dei semafori (una mesh per colore), appena davanti a quelle spente del cassonetto
         Vector3[] litColor = [new(1f, 0.16f, 0.1f), new(1f, 0.72f, 0.08f), new(0.2f, 1f, 0.45f)];
         _signalLit = new Mesh[3];
@@ -294,15 +287,93 @@ public sealed partial class Game : IDisposable
             sb.AddBox(new Vector3(0f, Zone.SignalLensY[k], Zone.SignalLensZ - 0.004f), new Vector3(0.15f, 0.15f, 0.02f), litColor[k]);
             _signalLit[k] = sb.Build(_gl);
         }
-        _skids = new SkidMarks(_gl);
-        start.Y = _world.GroundHeight(start);
-        _player = new Car(_gl, start, startYaw);
-        _kid = new Villager(_gl, start, 0f, _debug.Character ?? Villager.DefaultCharacter); // seduto in auto finché non si scende
+        CreateWorld(_debug.Start ?? Vector2.Zero, _debug.Character ?? Villager.DefaultCharacter);
         _farView = _debug.Far;
         if (_debug.Zoom is { } zoom) _camera.Distance = Math.Clamp(zoom, 8f, 32f);
         _player.Headlights = _debug.Lights;
         _camera.Snap(_player.Position, chase: !_farView, _player.Yaw);
         if (!_debug.Mute) _engine = new EngineSound();
+    }
+
+    // ------------------------------------------------------------------ mappe (tasti 3 e 4)
+
+    private string _mapPath = "";
+    private string? _switchTo; // mappa chiesta coi tasti: si cambia all'inizio del prossimo aggiornamento
+
+    private static string MapFile(string name) => Path.Combine(AppContext.BaseDirectory, "Assets", "Maps", name);
+
+    /// <summary>Carica la mappa e genera strade e ferrovia (le rende quelle in uso).</summary>
+    private void LoadMap(string path)
+    {
+        var map = GameMap.Load(path);
+        _mapPath = Path.GetFullPath(path);
+        Console.WriteLine($"Mappa: {map.Name} ({map.MaxI - map.MinI + 1} x {map.MaxJ - map.MinJ + 1} celle, "
+                          + $"{map.Landmarks.Count} punti di riferimento)");
+    }
+
+    /// <summary>
+    /// Il mondo della mappa in uso: territorio, treni, traffico, passanti, l'auto e il personaggio. Si parte sulla strada
+    /// più vicina alla cella <paramref name="startCell"/> (o al punto chiesto dai test), rivolti verso la città.
+    /// </summary>
+    private void CreateWorld(Vector2 startCell, string character)
+    {
+        var (start, startYaw) = StartOnRoad(startCell);
+        _world = new WorldMap(_gl, start);
+        if (_debug.PreSpawn > 0) _world.PreSpawn(_debug.PreSpawn);
+        _trains = new Trains(_gl, Railway.Current);
+        _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic || _debug.TrainHitTraffic, TrackOverlap = _debug.Shots.Count > 0,
+                                     Reckless = _debug.Reckless };
+        _peds = new Pedestrians(_gl);
+        _skids = new SkidMarks(_gl);
+        start.Y = _world.GroundHeight(start);
+        _player = new Car(_gl, start, startYaw);
+        _kid = new Villager(_gl, start, 0f, character); // seduto in auto finché non si scende
+    }
+
+    /// <summary>
+    /// Cambia isola: via il mondo di quella in uso (territorio, treni, traffico, auto lasciate...), si carica l'altra e
+    /// si riparte in auto sulla sua strada di partenza. Visuale, fari e personaggio restano quelli scelti.
+    /// </summary>
+    private void SwitchMap(string path)
+    {
+        if (Path.GetFullPath(path) == _mapPath) return;
+        if (!File.Exists(path)) { Console.WriteLine($"Mappa non trovata: {path}"); return; }
+        Console.WriteLine($"Cambio mappa: {Path.GetFileName(path)}");
+        bool lights = _player.Headlights;
+        string character = _kid.Character;
+
+        _miniJob?.Wait();
+        _miniJob = null;
+        _miniLayer?.Dispose();
+        _miniLayer = null;
+        _miniExplored = -1;
+        _landTiles = null;
+        _mapRoads = null;
+
+        _world.Dispose();
+        _trains?.Dispose();
+        _traffic?.Dispose();
+        _peds?.Dispose();
+        _skids.Dispose();
+        _player.Dispose();
+        foreach (var car in _parked) car.Dispose();
+        _parked.Clear();
+        _owned.Clear();
+        _kid.Dispose();
+
+        _onFoot = _onTrain = _boarding = false;
+        _seat = -1;
+        _waypoint = null;
+        _bigMap = false;
+        _shadowCenter = null;
+        _fading.Clear();
+        _kidAlpha = 1f;
+        _fov = FieldOfView;
+
+        LoadMap(path);
+        CreateWorld(Vector2.Zero, character);
+        _player.Headlights = lights;
+        _camera.Snap(_player.Position, chase: !_farView, _player.Yaw);
     }
 
 
@@ -384,6 +455,12 @@ public sealed partial class Game : IDisposable
             UpdateMouseCapture();
             if (_engine != null) _engine.Horn = false;
             _engine?.Update(dt, 0f, 0f, running: false);
+            return;
+        }
+        if (_switchTo is { } next)
+        {
+            _switchTo = null;
+            SwitchMap(next);
             return;
         }
         _time += dt;

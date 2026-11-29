@@ -13,7 +13,8 @@ public sealed class Trains : IDisposable
 {
     public static Trains? Current { get; private set; }
 
-    private const float MaxSpeed = 7.5f, Accel = 1.4f, Decel = 1.6f, Dwell = 9f;
+    private const float Accel = 1.4f, Decel = 1.6f, Dwell = 9f;
+    private const float Headway = 45f;        // spazio minimo tra la coda di un treno e il muso di quello dopo
     private const float LocoLength = 6f, CarLength = 6.6f, Gap = 0.45f;
     private const float HalfWidth = 0.95f;
     private const float WarnAhead = 30f;      // le sbarre si abbassano quando il muso è a questa distanza
@@ -21,37 +22,53 @@ public sealed class Trains : IDisposable
 
     private readonly Railway _rail;
     private readonly Mesh _loco, _car, _carGlow, _locoGlow, _post, _arm, _lamp, _interior, _interiorGlow;
-    private float _head;          // distanza del muso lungo l'anello
-    private float _speed;
-    private float _dwell;
-    private int _nextStop;
-    private int _at = -1;          // stazione dove il treno è fermo (-1 in viaggio)
+    private readonly float _maxSpeed;
+
+    /// <summary>Un treno: locomotiva e due carrozze. Sulla linea dell'isola ne girano più d'uno, nello stesso verso.</summary>
+    private sealed class Consist
+    {
+        public float Head;          // distanza del muso lungo l'anello
+        public float Speed, Dwell;
+        public int NextStop;
+        public int At = -1;         // stazione dove il treno è fermo (-1 in viaggio)
+    }
+
+    private readonly List<Consist> _consists = new();
+    private int _ride;              // il treno su cui si viaggia (o su cui si può salire adesso)
+    private Consist Ride => _consists[_ride];
 
     // ------------------------------------------------------------------ viaggiatori
 
-    /// <summary>La stazione dove il treno è fermo con le porte aperte (null mentre viaggia).</summary>
-    public RailStation? StoppedAt => _at >= 0 && _dwell > 0.6f ? _rail.Stations[_at] : null;
+    /// <summary>La stazione dove il treno (quello su cui si è, o si sale) è fermo con le porte aperte (null mentre viaggia).</summary>
+    public RailStation? StoppedAt => _consists.Count > 0 && Ride.At >= 0 && Ride.Dwell > 0.6f ? _rail.Stations[Ride.At] : null;
 
     /// <summary>Secondi che mancano alla partenza (0 se viaggia).</summary>
-    public float DepartsIn => _at >= 0 ? MathF.Max(_dwell, 0f) : 0f;
+    public float DepartsIn => _consists.Count > 0 && Ride.At >= 0 ? MathF.Max(Ride.Dwell, 0f) : 0f;
 
     /// <summary>
-    /// Chi sta in <paramref name="p"/> può salire? Il treno è fermo in stazione e il punto è accanto a una carrozza
-    /// (non alla locomotiva), dalla parte della banchina. Restituisce il punto della porta.
+    /// Chi sta in <paramref name="p"/> può salire? Un treno è fermo in stazione e il punto è accanto a una sua carrozza
+    /// (non alla locomotiva), dalla parte della banchina. Restituisce il punto della porta (e quel treno diventa quello
+    /// su cui si sale).
     /// </summary>
     public bool CanBoard(Vector2 p, out Vector3 door)
     {
         door = default;
-        if (StoppedAt is not { } st) return false;
-        foreach (var (c, d, len, loco) in Cars())
+        for (int k = 0; k < _consists.Count; k++)
         {
-            if (loco) continue;
-            Vector2 side = new(-d.Y, d.X), rel = p - c;
-            float along = Vector2.Dot(rel, d), across = Vector2.Dot(rel, side) * st.Side;
-            if (MathF.Abs(along) > len * 0.5f - 0.3f || across < HalfWidth - 0.1f || across > HalfWidth + 1.8f) continue;
-            Vector2 at = c + d * along + side * st.Side * HalfWidth;
-            door = new Vector3(at.X, Terrain.Height(at.X, at.Y) + Railway.RailTop + 0.9f, at.Y);
-            return true;
+            var t = _consists[k];
+            if (t.At < 0 || t.Dwell <= 0.6f) continue;
+            var st = _rail.Stations[t.At];
+            foreach (var (c, d, len, loco, s) in Cars(t))
+            {
+                if (loco) continue;
+                Vector2 side = new(-d.Y, d.X), rel = p - c;
+                float along = Vector2.Dot(rel, d), across = Vector2.Dot(rel, side) * st.Side;
+                if (MathF.Abs(along) > len * 0.5f - 0.3f || across < HalfWidth - 0.1f || across > HalfWidth + 1.8f) continue;
+                Vector2 at = c + d * along + side * st.Side * HalfWidth;
+                door = new Vector3(at.X, _rail.TrackY(s, at) + 0.9f, at.Y);
+                if (!Inside) _ride = k;
+                return true;
+            }
         }
         return false;
     }
@@ -135,9 +152,8 @@ public sealed class Trains : IDisposable
     {
         get
         {
-            var (c, d, _, _) = Cars().ElementAt(1);
-            return Matrix4x4.CreateRotationY(MathF.Atan2(d.X, d.Y))
-                   * Matrix4x4.CreateTranslation(c.X, Terrain.Height(c.X, c.Y) + Railway.RailTop, c.Y);
+            var (c, d, len, _, s) = Cars(Ride).ElementAt(1);
+            return CarMatrix(c, d, len, s);
         }
     }
 
@@ -149,8 +165,8 @@ public sealed class Trains : IDisposable
     {
         get
         {
-            var (c, d, _, _) = Cars().ElementAt(1);
-            return (new Vector3(c.X, Terrain.Height(c.X, c.Y) + Railway.RailTop + 0.6f, c.Y), MathF.Atan2(d.X, d.Y));
+            var (c, d, _, _, s) = Cars(Ride).ElementAt(1);
+            return (new Vector3(c.X, _rail.TrackY(s, c) + 0.6f, c.Y), MathF.Atan2(d.X, d.Y));
         }
     }
 
@@ -163,7 +179,7 @@ public sealed class Trains : IDisposable
         spot = default;
         yaw = 0f;
         if (StoppedAt is not { } st) return false;
-        var (c, d, _, _) = Cars().ElementAt(1);
+        var (c, d, _, _, _) = Cars(Ride).ElementAt(1);
         Vector2 out2 = new Vector2(-d.Y, d.X) * st.Side;
         Vector2 at = c + out2 * (HalfWidth + 0.9f);
         spot = new Vector3(at.X, Terrain.Height(at.X, at.Y) + Railway.PlatformHeight, at.Y);
@@ -202,11 +218,22 @@ public sealed class Trains : IDisposable
         var lb = new MeshBuilder();
         lb.AddBox(Vector3.Zero, new Vector3(0.13f, 0.13f, 0.05f), new Vector3(1f, 0.15f, 0.1f));
         _lamp = lb.Build(gl);
-        // Si parte fermi alla prima stazione
-        if (rail.Stations.Count > 0) _head = rail.Wrap(rail.Stations[0].S + TrainLength * 0.5f);
-        _dwell = Dwell; // si parte fermi in stazione, con tutto il tempo per salire
-        _at = rail.Stations.Count > 0 ? 0 : -1;
-        _nextStop = rail.Stations.Count > 1 ? 1 : 0;
+        _maxSpeed = rail.TrainSpeed;
+        // Si parte fermi in stazione (con tutto il tempo per salire), i treni sparsi lungo la linea
+        int count = rail.Stations.Count == 0 ? 1 : Math.Clamp(rail.TrainCount, 1, Math.Max(1, rail.Stations.Count / 2));
+        for (int k = 0; k < count; k++)
+        {
+            var t = new Consist();
+            if (rail.Stations.Count > 0)
+            {
+                int at = k * rail.Stations.Count / count;
+                t.Head = rail.Wrap(rail.Stations[at].S + TrainLength * 0.5f);
+                t.At = at;
+                t.Dwell = Dwell;
+                t.NextStop = (at + 1) % rail.Stations.Count;
+            }
+            _consists.Add(t);
+        }
         Current = this;
     }
 
@@ -217,38 +244,50 @@ public sealed class Trains : IDisposable
         _time += dt;
         if (!_rail.Exists) return;
 
-        if (_dwell > 0f)
+        for (int k = 0; k < _consists.Count; k++)
         {
-            _dwell -= dt;
-            if (_dwell <= 0f) _at = -1; // si riparte
-        }
-        else
-        {
+            var t = _consists[k];
+            if (t.Dwell > 0f)
+            {
+                t.Dwell -= dt;
+                if (t.Dwell <= 0f) t.At = -1; // si riparte
+                continue;
+            }
             // Frenata dolce fino alla prossima stazione: il treno si ferma con la sua metà davanti alla banchina
-            float allowed = MaxSpeed;
+            float allowed = _maxSpeed;
             if (_rail.Stations.Count > 0)
             {
-                var st = _rail.Stations[_nextStop];
+                var st = _rail.Stations[t.NextStop];
                 float stop = _rail.Wrap(st.S + TrainLength * 0.5f);
-                float d = _rail.Ahead(_head, stop);
-                if (d < 0.08f && _speed < 0.6f)
+                float d = _rail.Ahead(t.Head, stop);
+                if (d < 0.08f && t.Speed < 0.6f)
                 {
-                    _speed = 0f;
-                    _dwell = Dwell;
-                    _at = _nextStop;
-                    _nextStop = (_nextStop + 1) % _rail.Stations.Count;
+                    t.Speed = 0f;
+                    t.Dwell = Dwell;
+                    t.At = t.NextStop;
+                    t.NextStop = (t.NextStop + 1) % _rail.Stations.Count;
+                    continue;
                 }
-                else allowed = MathF.Min(allowed, MathF.Sqrt(2f * Decel * MathF.Max(d - 0.05f, 0f)) + 0.3f);
+                allowed = MathF.Min(allowed, MathF.Sqrt(2f * Decel * MathF.Max(d - 0.05f, 0f)) + 0.3f);
             }
-            _speed = MathF.Min(_speed + Accel * dt, allowed);
-            _head = _rail.Wrap(_head + _speed * dt);
+            // Mai addosso al treno davanti: si rallenta per tenere la distanza (stesso verso, stesso binario)
+            if (_consists.Count > 1)
+            {
+                var ahead = _consists[(k + 1) % _consists.Count];
+                float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength)) - Headway;
+                allowed = MathF.Min(allowed, MathF.Sqrt(2f * Decel * MathF.Max(gap, 0f)));
+            }
+            t.Speed = MathF.Min(t.Speed + Accel * dt, allowed);
+            t.Head = _rail.Wrap(t.Head + t.Speed * dt);
         }
 
-        // Passaggi a livello: chiusi se il treno arriva o li sta ancora occupando
+        // Passaggi a livello: chiusi se un treno arriva o li sta ancora occupando
         for (int i = 0; i < _rail.Crossings.Count; i++)
         {
             float s = _rail.Crossings[i].S;
-            _closed[i] = _rail.Ahead(_head, s) < WarnAhead || _rail.Ahead(s, _head) < TrainLength + 4f || _time < _forceClosed[i];
+            _closed[i] = _time < _forceClosed[i];
+            foreach (var t in _consists)
+                if (_rail.Ahead(t.Head, s) < WarnAhead + t.Speed * 2f || _rail.Ahead(s, t.Head) < TrainLength + 4f) _closed[i] = true;
             _armAngle[i] = MathF.Max(0f, MathF.Min(1f, _armAngle[i] + (_closed[i] ? -1f : 1f) * ArmSpeed * dt / 1.4f));
             // Sbarre rotte: tornano dopo un po', quando il giocatore è lontano
             for (int k = 0; k < 2; k++)
@@ -313,8 +352,9 @@ public sealed class Trains : IDisposable
     public Vector2? AheadOfNose(float dist, out Vector2 dir)
     {
         dir = Vector2.Zero;
-        if (!_rail.Exists || _speed < MaxSpeed - 0.5f) return null;
-        Vector2 a = _rail.At(_head + dist), b = _rail.At(_head + dist + 1f);
+        var t = _consists[0];
+        if (!_rail.Exists || t.Speed < _maxSpeed - 0.5f) return null;
+        Vector2 a = _rail.At(t.Head + dist), b = _rail.At(t.Head + dist + 1f);
         dir = Vector2.Normalize(b - a);
         return a;
     }
@@ -330,19 +370,40 @@ public sealed class Trains : IDisposable
         return _rail.Crossings[i].Point;
     }
 
-    /// <summary>Posa di ogni vagone: centro (sul piano), direzione e lunghezza.</summary>
-    private IEnumerable<(Vector2 Center, Vector2 Dir, float Length, bool Loco)> Cars()
+    /// <summary>Posa di ogni vagone del treno: centro (sul piano), direzione, lunghezza e distanza lungo l'anello del centro.</summary>
+    private IEnumerable<(Vector2 Center, Vector2 Dir, float Length, bool Loco, float S)> Cars(Consist t)
     {
-        float s = _head;
+        float s = t.Head;
         for (int i = 0; i < Lengths.Length; i++)
         {
             float len = Lengths[i];
             Vector2 front = _rail.At(s), back = _rail.At(s - len);
             Vector2 dir = front - back;
             dir = dir.LengthSquared() > 1e-6f ? Vector2.Normalize(dir) : Vector2.UnitX;
-            yield return ((front + back) * 0.5f, dir, len, i == 0);
+            yield return ((front + back) * 0.5f, dir, len, i == 0, _rail.Wrap(s - len * 0.5f));
             s -= len + Gap;
         }
+    }
+
+    /// <summary>I vagoni di tutti i treni che stanno a terra (quelli sulla sopraelevata non toccano chi passa sotto).</summary>
+    private IEnumerable<(Vector2 Center, Vector2 Dir, float Length, bool Loco, float S)> GroundCars()
+    {
+        foreach (var t in _consists)
+            foreach (var car in Cars(t))
+                if (_rail.Lift(car.S) < 1.2f) yield return car;
+    }
+
+    /// <summary>Locale → mondo per un vagone: sul ferro, inclinato come il binario (sulle rampe della sopraelevata).</summary>
+    private Matrix4x4 CarMatrix(Vector2 c, Vector2 d, float len, float s)
+    {
+        float y = _rail.TrackY(s, c);
+        float pitch = 0f;
+        if (_rail.HasViaduct)
+        {
+            Vector2 f = _rail.At(s + len * 0.5f), b = _rail.At(s - len * 0.5f);
+            pitch = MathF.Atan2(_rail.TrackY(s + len * 0.5f, f) - _rail.TrackY(s - len * 0.5f, b), len);
+        }
+        return Matrix4x4.CreateRotationX(-pitch) * Matrix4x4.CreateRotationY(MathF.Atan2(d.X, d.Y)) * Matrix4x4.CreateTranslation(c.X, y, c.Y);
     }
 
     // ------------------------------------------------------------------ ostacoli
@@ -354,7 +415,7 @@ public sealed class Trains : IDisposable
     public bool Blocks(Vector2 p, float r, bool signal = false)
     {
         if (!_rail.Exists) return false;
-        foreach (var (c, d, len, _) in Cars())
+        foreach (var (c, d, len, _, _) in GroundCars())
         {
             Vector2 rel = p - c;
             if (rel.LengthSquared() > (len * 0.5f + 2f) * (len * 0.5f + 2f)) continue;
@@ -389,10 +450,23 @@ public sealed class Trains : IDisposable
     public bool Strike(in Roads.Characters.VehicleBox box, Vector2 carVel, out Vector2 dir, out float speed, out Vector2 at, out Vector2 away)
     {
         dir = away = at = Vector2.Zero;
-        speed = _speed;
-        if (!_rail.Exists || _speed < StrikeMinSpeed) return false;
-        var (c, d, len, _) = Cars().First();
-        if (_speed - Vector2.Dot(carVel, d) < 1f) return false; // l'auto scappa davanti al treno: non la raggiunge
+        speed = 0f;
+        if (!_rail.Exists) return false;
+        foreach (var t in _consists)
+            if (t.Speed >= StrikeMinSpeed && Strike(t, box, carVel, out dir, out at, out away))
+            {
+                speed = t.Speed;
+                return true;
+            }
+        return false;
+    }
+
+    private bool Strike(Consist t, in Roads.Characters.VehicleBox box, Vector2 carVel, out Vector2 dir, out Vector2 at, out Vector2 away)
+    {
+        dir = away = at = Vector2.Zero;
+        var (c, d, len, _, s) = Cars(t).First();
+        if (_rail.Lift(s) >= 1.2f) return false; // sulla sopraelevata: sotto non si tocca niente
+        if (t.Speed - Vector2.Dot(carVel, d) < 1f) return false; // l'auto scappa davanti al treno: non la raggiunge
         Vector2 nose = c + d * (len * 0.5f), side = new(-d.Y, d.X);
         Vector2 sum = Vector2.Zero;
         int inside = 0;
@@ -423,7 +497,7 @@ public sealed class Trains : IDisposable
     public bool PushOut(ref Vector3 pos, float r)
     {
         bool moved = false;
-        foreach (var (c, d, len, _) in Cars())
+        foreach (var (c, d, len, _, _) in GroundCars())
         {
             var p = new Vector2(pos.X, pos.Z);
             Vector2 side = new(-d.Y, d.X), rel = p - c;
@@ -455,14 +529,14 @@ public sealed class Trains : IDisposable
     public void Collect(List<DrawItem> items, float night, Func<Vector2, bool> visible)
     {
         if (!_rail.Exists) return;
-        int index = 0;
-        foreach (var (c, d, len, loco) in Cars())
+        for (int k = 0; k < _consists.Count; k++)
         {
-            bool inside = Inside && index++ == 1;
+        int index = 0;
+        foreach (var (c, d, len, loco, s) in Cars(_consists[k]))
+        {
+            bool inside = Inside && k == _ride && index++ == 1;
             if (!visible(c) && !inside) continue;
-            float yaw = MathF.Atan2(d.X, d.Y);
-            float y = Terrain.Height(c.X, c.Y) + Railway.RailTop;
-            var m = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(c.X, y, c.Y);
+            var m = CarMatrix(c, d, len, s);
             var area = new Vector4(c.X - len, c.Y - len, c.X + len, c.Y + len);
             if (inside)
             {
@@ -473,6 +547,7 @@ public sealed class Trains : IDisposable
             }
             items.Add(new DrawItem(loco ? _loco : _car, m, Area: area));
             items.Add(new DrawItem(loco ? _locoGlow : _carGlow, m, 0.2f + 1.0f * night, CastShadow: false, Area: area));
+        }
         }
 
         bool blink = (_time * 2.2f) % 1f < 0.5f;

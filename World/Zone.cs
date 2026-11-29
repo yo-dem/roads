@@ -271,6 +271,7 @@ public sealed partial class Zone : IDisposable
             Markings(mb, e);
         }
         BuildRail(mb);
+        BuildPillars(mb);
 
         foreach (var n in net.NodesIn(X, Z))
         {
@@ -681,7 +682,7 @@ public sealed partial class Zone : IDisposable
             bool ok = c.Y > WaterY + 0.2f;
 
             // Marciapiedi: dal bordo della carreggiata per WalkWidth, un gradino più su
-            bool walk = ok && !dirt && Railway.Current.Distance(w.X, w.Y) > Railway.BallastHalf + 0.6f
+            bool walk = ok && !dirt && Railway.Current.GroundDistance(w.X, w.Y) > Railway.BallastHalf + 0.6f
                         && Terrain.Urban(w.X, w.Y) >= Terrain.WalkFrom
                         && s >= walkFrom - 0.01f && s <= walkTo + 0.01f;
             Vector3 ol = c + perp * (hw + Terrain.WalkWidth), or = c - perp * (hw + Terrain.WalkWidth);
@@ -741,7 +742,7 @@ public sealed partial class Zone : IDisposable
     private float PathLift(float x, float z)
     {
         if (Terrain.OnSidewalk(WX(x), WZ(z)) && HeightLocal(x, z) > WaterY + 0.2f) return PathRaise + Terrain.WalkRaise;
-        if (Railway.Current.Distance(WX(x), WZ(z)) < Railway.BallastHalf && PathDistance(x, z) > PathHalf + 0.4f
+        if (Railway.Current.GroundDistance(WX(x), WZ(z)) < Railway.BallastHalf && PathDistance(x, z) > PathHalf + 0.4f
             && HeightLocal(x, z) > WaterY + 0.2f) return Railway.BallastTop; // sulla massicciata
         if (Railway.Current.OnPlatform(new Vector2(WX(x), WZ(z)))) return Railway.PlatformHeight; // sulla banchina
         float d = MathF.Min(PathDistance(x, z), ClearingDistance(x, z));

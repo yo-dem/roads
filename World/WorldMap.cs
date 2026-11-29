@@ -145,6 +145,7 @@ public sealed class WorldMap : IDisposable
         if (zone == null || !zone.IsGround(p)) return false;
         if (zone.HitsObstacle(p, radius)) return false;
         if (Trains.Current?.Blocks(new Vector2(p.X, p.Z), radius) == true) return false; // treno, sbarre abbassate
+        if (Railway.Current.BlocksStructure(new Vector2(p.X, p.Z), radius)) return false; // rampe e piloni della sopraelevata
         if (Characters.Traffic.Current?.Blocks(new Vector2(p.X, p.Z), radius) == true) return false; // auto del traffico
         foreach (var l in GameMap.Current.Landmarks)
             if (l.Hits(new Vector2(p.X, p.Z), radius)) return false;
@@ -237,6 +238,10 @@ public sealed class WorldMap : IDisposable
 
     public void Dispose()
     {
+        // I pezzi ancora in generazione si lasciano finire (usano la mappa in uso, che sta per cambiare)
+        foreach (var job in _pending.Values)
+            try { job.Wait(); } catch (AggregateException) { }
+        _pending.Clear();
         foreach (var z in _zones.Values) z.Dispose();
         foreach (var l in _landmarks) l.Dispose();
     }

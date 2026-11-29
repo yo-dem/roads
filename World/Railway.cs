@@ -23,7 +23,7 @@ public sealed class RailStation
     public float Side;
     /// <summary>Mezza lunghezza della banchina (le fermate l'hanno più corta delle stazioni).</summary>
     public float HalfLength = 10.5f;
-    public required string Name;
+    public required string Name { get; set; }
     /// <summary>Piazzale della stazione, dove finisce la via d'accesso (null se non c'è strada).</summary>
     public Vector2? Forecourt;
     /// <summary>Il piazzale è nuovo, lastricato e attaccato alla banchina, a questa distanza lungo l'anello.</summary>
@@ -45,7 +45,7 @@ public sealed class RailStation
 /// incroci, fiumi, costa e monumenti e curva dolcemente. Taglia le vie con passaggi a livello e ha quattro stazioni.
 /// Generata all'avvio dopo le strade; poi è di sola lettura (sicura dai thread che generano il territorio).
 /// </summary>
-public sealed class Railway
+public sealed partial class Railway
 {
     public static Railway Current { get; set; } = new();
 
@@ -435,7 +435,7 @@ public sealed class Railway
                         found = new RailStation
                         {
                             S = Wrap(s), Side = side, HalfLength = half,
-                            Name = (half > 8f ? "Stazione di Roda " : "Fermata di Roda ") + where,
+                            Name = (half > 8f ? "Stazione di " : "Fermata di ") + city.Name + " " + where,
                         };
                         break;
                     }

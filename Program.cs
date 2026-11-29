@@ -23,7 +23,7 @@ public static class Program
     ///   --far                     parte con la visuale lontana dall'alto (tasto 2)
     ///   --prespawn R              crea subito le isole entro R celle (test di prestazioni)
     ///   --drive sterzo,gas[,finoA] guida con la visuale da dietro (come i tasti freccia); ripetibile, tratti in ordine
-    ///   --map file.txt            usa un'altra mappa (di serie Assets/Maps/isola.txt)
+    ///   --map file.txt            usa un'altra mappa (di serie Assets/Maps/isola.txt; in gioco: tasto 3 isola, 4 binari)
     ///   --mappa-grande            parte con la mappa dell'isola aperta (tasto M)
     ///   --punto x,z               punto da raggiungere già scelto (come un clic sulla mappa)
     ///   --salto secondi           (ripetibile) a piedi preme spazio: salto
