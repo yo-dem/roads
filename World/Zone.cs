@@ -920,6 +920,7 @@ public sealed partial class Zone : IDisposable
         BuildStations(mb, glow, rng, placed);
         BuildGarages(mb, glow, placed);
         BuildAirport(mb, glow);
+        BuildSignposts(mb, placed);
         StreetFurniture(mb, rng, placed);
         StationSigns(mb, placed);
         TrafficSignals(mb, placed);

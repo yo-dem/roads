@@ -50,6 +50,7 @@ public static class Program
     ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
     ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
     ///   --aeroporto               l'auto parte davanti al cancello dell'aeroporto, col muso verso dentro
+    ///   --cartello                l'auto parte davanti al palo dei cartelli più vicino, rivolta verso di lui
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
     ///   --tampona-treno distanza  come --macchinista, col treno davanti fermo a quella distanza (test del tamponamento)
     ///   --treno-dietro distanza   come --macchinista, col treno dietro lanciato a quella distanza (test di retromarcia e scontro frontale)
@@ -182,6 +183,9 @@ public static class Program
                     break;
                 case "--aeroporto":
                     d.AtAirport = true;
+                    break;
+                case "--cartello":
+                    d.AtSign = true;
                     break;
                 case "--macchinista":
                     d.Driver = true;

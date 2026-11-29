@@ -57,6 +57,7 @@ public sealed class DebugOptions
     public bool AimBridge;         // l'auto parte davanti al ponte più vicino, puntata ad attraversarlo (test del salto)
     public bool AtGarage;          // l'auto parte ferma davanti all'officina più vicina (test del garage)
     public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
+    public bool AtSign;            // l'auto parte davanti al palo dei cartelli più vicino (test)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
@@ -540,6 +541,21 @@ public sealed partial class Game : IDisposable
         {
             ToggleOnFoot();
             _toggleIndex++;
+        }
+
+        if (_debug.AtSign && _time > 0.3f && !_onFoot)
+        {
+            // Test: l'auto a 6 unità dal palo dei cartelli più vicino, rivolta verso di lui (si leggono le frecce)
+            _debug.AtSign = false;
+            var me = new Vector2(_player.Position.X, _player.Position.Z);
+            if (Signposts.All.MinBy(s => Vector2.DistanceSquared(s.Pos, me)) is { } post)
+            {
+                Vector2 dir = Vector2.Normalize(post.Blades[0].Dir), side = new(-dir.Y, dir.X);
+                var at2 = post.Pos + side * 7f;
+                var at = new Vector3(at2.X, 0f, at2.Y);
+                _player.Place(at with { Y = _world.GroundHeight(at) }, MathF.Atan2(post.Pos.X - at2.X, post.Pos.Y - at2.Y));
+                Console.WriteLine($"Test: auto davanti al cartello in {post.Pos.X:F0}, {post.Pos.Y:F0}: {string.Join(" / ", post.Blades.Select(b => b.Text))}");
+            }
         }
 
         if (_debug.AtAirport && _time > 0.3f && !_onFoot)

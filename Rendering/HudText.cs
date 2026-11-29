@@ -81,6 +81,17 @@ public partial class HudGeometry
         ['Ò'] = ('O', false), ['Ù'] = ('U', false),
     };
 
+    /// <summary>
+    /// I tratti di un carattere (spezzate in un quadrato 0..1, y verso il basso), per scriverlo anche nel mondo 3D
+    /// (cartelli, segni sull'asfalto). Le accentate danno la lettera di base; null se il carattere non c'è.
+    /// </summary>
+    public static Vector2[][]? Strokes(char c)
+    {
+        c = char.ToUpperInvariant(c);
+        if (Accented.TryGetValue(c, out var acc)) c = acc.Base;
+        return Glyphs.TryGetValue(c, out var s) ? s : null;
+    }
+
     /// <summary>Lettera centrata in <paramref name="center"/>, alta <paramref name="size"/> pixel.</summary>
     public void Letter(char c, Vector2 center, float size, float stroke, Vector4 color)
     {
