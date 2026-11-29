@@ -211,7 +211,7 @@ public sealed partial class Zone
                 {
                     if (s < from) continue;
                     var p = EdgeLocal(e, s, 0f);
-                    if (!InZone(p, 0.5f) || Reserved(WX(p.X), WZ(p.Z))) continue;
+                    if (!InZone(p, 0.5f) || Reserved(WX(p.X), WZ(p.Z), 0.6f)) continue;
                     p.Y = HeightLocal(p.X, p.Z) + PathRaise + 0.12f;
                     mb.BeginObject();
                     Props.RoundTree(mb, rng, p, 0.5f + rng.NextSingle() * 0.12f, AvenueLeaves);

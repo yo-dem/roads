@@ -78,9 +78,9 @@ public sealed partial class Zone
     private static readonly Vector3 BarnRed = new(0.66f, 0.24f, 0.18f);
     private static readonly Vector3 Hay = new(0.90f, 0.76f, 0.34f);
 
-    /// <summary>Il punto (mondo) è riservato: fascia della ferrovia e stazioni, o aeroporto. Lì non nasce niente.</summary>
+    /// <summary>Il punto (mondo) è riservato: fascia della ferrovia e stazioni, aeroporto, cartelli stradali. Lì non nasce niente.</summary>
     public static bool Reserved(float x, float z, float margin = 0f) =>
-        Railway.Current.Keepout(x, z, margin) || Airport.Keepout(x, z, margin);
+        Railway.Current.Keepout(x, z, margin) || Airport.Keepout(x, z, margin) || Signposts.Near(x, z, margin);
 
     /// <summary>Il punto locale sta dentro il pezzo, con un margine?</summary>
     private static bool InZone(Vector3 p, float margin) => MathF.Abs(p.X) <= Half - margin && MathF.Abs(p.Z) <= Half - margin;
@@ -266,6 +266,8 @@ public sealed partial class Zone
             if (Reserved(WX(p.X), WZ(p.Y))) return false; // fascia della ferrovia e stazioni
             if (HeightLocal(p.X, p.Y) < WaterY + 0.12f) return false; // in città il terreno è spianato a quota ~0
         }
+        // Nessun cartello stradale dentro la pianta (si guarda lungo tutte le frecce, non solo agli angoli)
+        if (Signposts.Hits(new Footprint(foot.Center + new Vector2(Origin.X, Origin.Z), foot.Half, foot.Cos, foot.Sin, foot.Round))) return false;
         foreach (var l in GameMap.Current.Landmarks)
             if (Vector2.Distance(new Vector2(WX(foot.Center.X), WZ(foot.Center.Y)), l.Pos) < l.Radius + foot.Reach + 1f) return false;
         foreach (var b in _buildings)

@@ -17,7 +17,7 @@ public sealed partial class Zone
         _ => new(0.10f, 0.48f, 0.26f),
     };
 
-    private const float SignLetter = 0.12f; // altezza delle lettere (un cartello vero: lettere di 20-25 cm)
+    private const float SignLetter = Signpost.Letter; // altezza delle lettere (un cartello vero: lettere di 20-25 cm)
 
     private void BuildSignposts(MeshBuilder mb, List<(float X, float Z, float R)> placed)
     {
@@ -51,9 +51,9 @@ public sealed partial class Zone
     /// <summary>Una freccia: tavola rettangolare con la punta verso +X, la cornice chiara e il testo sulle due facce.</summary>
     private static void SignBlade(MeshBuilder mb, float y, string text, Vector3 color)
     {
-        const float H = 0.19f, T = 0.025f, Tip = 0.12f;
-        float len = HudGeometry.TextWidth(text, SignLetter) + 0.22f;
-        float x0 = 0.04f, x1 = x0 + len; // dal palo in fuori
+        const float H = 0.19f, T = 0.025f, Tip = Signpost.Tip;
+        float len = HudGeometry.TextWidth(text, SignLetter) + Signpost.Pad; // (le stesse misure con cui Signposts calcola l'ingombro)
+        float x0 = Signpost.Inset, x1 = x0 + len; // dal palo in fuori
         Matrix4x4 old = mb.Transform;
         mb.AddBox(new Vector3((x0 + x1) * 0.5f, y, 0f), new Vector3(len, H, T), color);
         // La punta: un prisma triangolare
