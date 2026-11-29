@@ -237,8 +237,12 @@ public sealed class CarModel : IDisposable
     /// <see cref="WheelRadius"/> (le altre girano in proporzione), <paramref name="steer"/> = angolo delle ruote
     /// anteriori, <paramref name="brake"/> = intensità degli stop (0..2).
     /// </summary>
+    /// <summary>Le ruote (mesh, centro locale, raggio): per staccarle negli urti violenti.</summary>
+    public int WheelCount => _wheels.Count;
+    public (Mesh Mesh, Vector3 At, float Radius) Wheel(int i) => (_wheels[i].Mesh, _wheels[i].At, _wheels[i].Radius);
+
     public void Collect(List<DrawItem> items, Matrix4x4 root, Matrix4x4 body, float spin, float steer,
-                        bool headlights, float brake, bool reversing)
+                        bool headlights, float brake, bool reversing, bool[]? missing = null)
     {
         items.Add(new DrawItem(Body, body));
         // Fari spenti: solo il vetro chiaro; accesi: pieni. Coi fari accesi anche le luci posteriori restano accese.
@@ -248,8 +252,10 @@ public sealed class CarModel : IDisposable
         items.Add(new DrawItem(TailLights, body, MathF.Max(tail, 1.7f * brake)));
         if (reversing) items.Add(new DrawItem(ReverseLights, body, 1f, CastShadow: false));
 
-        foreach (var (mesh, at, radius, front) in _wheels)
+        for (int i = 0; i < _wheels.Count; i++)
         {
+            var (mesh, at, radius, front) = _wheels[i];
+            if (missing != null && i < missing.Length && missing[i]) continue; // staccata in un urto
             float turn = spin * WheelRadius / radius; // a pari strada una ruota grande gira più piano
             items.Add(new DrawItem(mesh, Matrix4x4.CreateRotationX(turn) * Matrix4x4.CreateRotationY(front ? steer : 0f)
                                          * Matrix4x4.CreateTranslation(at) * root));

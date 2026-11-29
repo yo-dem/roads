@@ -52,6 +52,14 @@ public sealed class WorldMap : IDisposable
             _landmarks.Add(new LandmarkModel(gl, site));
     }
 
+    /// <summary>Il ponte sotto il punto (null se non si è su un ponte).</summary>
+    public Bridge? BridgeUnder(Vector3 p)
+    {
+        foreach (var b in ZoneAt(p)?.Bridges ?? [])
+            if (b.TryGetHeight(p, 0f, out _)) return b;
+        return null;
+    }
+
     /// <summary>Il fondo della strada nel punto (null fuori strada o su un ponte): sugli sterrati le gomme alzano polvere.</summary>
     public RoadKind? SurfaceAt(Vector3 p)
     {

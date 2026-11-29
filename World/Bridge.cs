@@ -15,6 +15,9 @@ public sealed class Bridge
 
     private Vector3 Perp => new(-Dir.Z, 0, Dir.X);
 
+    /// <summary>Posizione lungo il ponte (0 al colmo, negativa prima, positiva dopo nel verso di <see cref="Dir"/>).</summary>
+    public float Along(Vector3 p) => (p.X - Center.X) * Dir.X + (p.Z - Center.Z) * Dir.Z;
+
     public float DeckY(float along) =>
         BaseY + Arch * MathF.Cos(Math.Clamp(along / (Span * 0.5f), -1f, 1f) * MathF.PI * 0.5f);
 

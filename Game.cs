@@ -54,6 +54,7 @@ public sealed class DebugOptions
     public bool Obstruct;          // l'auto lasciata di traverso davanti a un'auto del traffico, e si scende (test)
     public Roads.Characters.BodyStyle? BodyStyle; // il traffico ha solo questa carrozzeria (test)
     public bool AimPole;           // l'auto parte puntata contro il palo abbattibile più vicino (test)
+    public bool AimBridge;         // l'auto parte davanti al ponte più vicino, puntata ad attraversarlo (test del salto)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
@@ -525,6 +526,35 @@ public sealed partial class Game : IDisposable
         {
             ToggleOnFoot();
             _toggleIndex++;
+        }
+
+        if (_debug.AimBridge && _time > 0.3f && !_onFoot)
+        {
+            // Test: l'auto sulla strada, 40 unità prima del ponte più vicino (rincorsa), puntata ad attraversarlo
+            _debug.AimBridge = false;
+            Bridge? best = null;
+            foreach (var zone in _world.Zones)
+                foreach (var b in zone.Bridges)
+                    if (best == null || Vector3.DistanceSquared(b.Center, _player.Position) < Vector3.DistanceSquared(best.Center, _player.Position))
+                        best = b;
+            if (best != null)
+            {
+                // La rincorsa segue la strada (davanti ai ponti spesso curva), nel verso che attraversa il ponte
+                Vector2 c2 = new(best.Center.X, best.Center.Z), d2 = new(best.Dir.X, best.Dir.Z);
+                Vector3 start = best.Center - best.Dir * (best.Span * 0.5f + 40f);
+                float yaw = MathF.Atan2(best.Dir.X, best.Dir.Z);
+                if (RoadNetwork.Current.Nearest(c2, 4f, out var onRoad))
+                {
+                    float sign = Vector2.Dot(onRoad.Edge.Tangent(onRoad.S), d2) >= 0f ? 1f : -1f;
+                    float s0 = Math.Clamp(onRoad.S - sign * (best.Span * 0.5f + 40f), 0f, onRoad.Edge.Length);
+                    Vector2 p = onRoad.Edge.At(s0), t = onRoad.Edge.Tangent(s0) * sign;
+                    start = new Vector3(p.X, 0f, p.Y);
+                    yaw = MathF.Atan2(t.X, t.Y);
+                }
+                _player.Place(start with { Y = _world.GroundHeight(start) }, yaw);
+                Console.WriteLine($"Test: auto davanti al ponte in {best.Center.X:F1}, {best.Center.Z:F1} (lungo {best.Span:F1})");
+            }
+            else Console.WriteLine("Test: nessun ponte nel territorio caricato");
         }
 
         if (_debug.AimPole && _time > 0.3f && !_onFoot)

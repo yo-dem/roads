@@ -227,17 +227,24 @@ public sealed class Car : IDisposable
 
     /// <summary>
     /// Vita dell'auto: 1 nuova, 0 da portare in officina. Gli urti la consumano (vedi <see cref="Damage"/>). Da metà in
-    /// giù l'auto perde potenza e fuma, sempre di più; a zero va pianissimo e ogni tanto sterza da sola.
+    /// giù l'auto perde potenza e fuma, sempre di più (poi anche fiammelle); a zero va pianissimo e ogni tanto sterza
+    /// da sola. Negli urti violentissimi perde una ruota (al massimo due), che resta per un po' sull'asfalto.
     /// </summary>
     public float Health { get; private set; } = 1f;
     public const float WornFrom = 0.5f;          // da qui in giù si perde potenza e si fuma
+    private const float FlamesFrom = 0.2f;       // da qui in giù, col fumo, anche fiammelle dal vano motore
     private const float MinPerformance = 0.12f;  // a vita zero: quota di velocità massima e spinta che resta
-    private const float DamageFrom = 1.5f;       // u/s: sotto questa velocità d'impatto niente danni
-    private const float DamagePerUnit = 0.025f;  // vita persa per ogni u/s d'impatto oltre DamageFrom
+    private const float DamageFrom = 1.2f;       // u/s: sotto questa velocità d'impatto niente danni
+    private const float DamagePerUnit = 0.04f;   // vita persa per ogni u/s d'impatto oltre DamageFrom
     private const float Movable = 0.6f;          // gli oggetti che si spostano (rocce, cespugli, pali) fanno meno danni
+    private const float WheelOffImpact = 8f;     // u/s: un urto così (o più) stacca la ruota più vicina al colpo
+    private const int MaxLostWheels = 2;
+    private const float LostWheelPerformance = 0.3f; // potenza persa per ogni ruota che manca
+    private const float LooseWheelLife = 40f;    // secondi in cui la ruota staccata resta per terra
 
-    /// <summary>Quanta potenza resta: piena fino a metà vita, poi cala linearmente fino a <see cref="MinPerformance"/>.</summary>
-    public float Performance => Health >= WornFrom ? 1f : Noise.Lerp(MinPerformance, 1f, Health / WornFrom);
+    /// <summary>Quanta potenza resta: piena fino a metà vita, poi cala linearmente fino a <see cref="MinPerformance"/>; meno ancora senza ruote.</summary>
+    public float Performance =>
+        (Health >= WornFrom ? 1f : Noise.Lerp(MinPerformance, 1f, Health / WornFrom)) * (1f - LostWheelPerformance * LostWheels);
 
     /// <summary>Quanto è malridotta oltre la metà (0 a metà vita o più, 1 a vita zero): fumo e perdita di potenza.</summary>
     public float Wear => Health >= WornFrom ? 0f : 1f - Health / WornFrom;
@@ -245,19 +252,173 @@ public sealed class Car : IDisposable
     /// <summary>A vita zero l'auto ha bisogno di manutenzione.</summary>
     public bool NeedsService => Health <= 0.001f;
 
-    /// <summary>Un urto a velocità <paramref name="impact"/> (u/s): toglie vita, in proporzione (<paramref name="scale"/> per gli urti più morbidi).</summary>
+    /// <summary>Le ruote staccate (stesso ordine delle ruote del modello) e quante sono.</summary>
+    private readonly bool[] _missing;
+    public int LostWheels { get; private set; }
+
     /// <summary>Test: vita di partenza.</summary>
     public void SetHealthForTest(float health) => Health = Math.Clamp(health, 0f, 1f);
 
-    public void Damage(float impact, float scale = 1f)
+    /// <summary>
+    /// Un urto a velocità <paramref name="impact"/> (u/s): toglie vita, in proporzione (<paramref name="scale"/> per gli
+    /// urti più morbidi). Se è violentissimo si stacca la ruota più vicina a <paramref name="at"/> (punto del colpo).
+    /// </summary>
+    public void Damage(float impact, float scale = 1f, Vector3? at = null)
     {
         float loss = MathF.Max(0f, impact - DamageFrom) * DamagePerUnit * scale;
         if (loss > 0f) Health = MathF.Max(0f, Health - loss);
+        if (impact * scale >= WheelOffImpact) LoseWheel(at, impact * scale);
+    }
+
+    /// <summary>Una ruota staccata che rotola via, rimbalza, si adagia sull'asfalto e dopo un po' sparisce.</summary>
+    private sealed class LooseWheel
+    {
+        public Mesh Mesh = null!;
+        public Vector3 Pos, Vel;
+        public float Radius, Yaw, Spin, SpinRate, Lean, Age;
+    }
+    private readonly List<LooseWheel> _loose = new();
+
+    /// <summary>Stacca la ruota più vicina al colpo (a caso se non si sa dove), se ne mancano meno di due.</summary>
+    private void LoseWheel(Vector3? at, float violence)
+    {
+        if (LostWheels >= MaxLostWheels) return;
+        Matrix4x4 root = RootMatrix;
+        int pick = -1;
+        float best = float.MaxValue;
+        for (int i = 0; i < _model.WheelCount; i++)
+        {
+            if (_missing[i]) continue;
+            var w = Vector3.Transform(_model.Wheel(i).At, root);
+            float d = at is { } p ? Vector2.DistanceSquared(new Vector2(w.X, w.Z), new Vector2(p.X, p.Z)) : DamageRng.NextSingle();
+            if (d < best) { best = d; pick = i; }
+        }
+        if (pick < 0) return;
+        _missing[pick] = true;
+        LostWheels++;
+        var (mesh, local, radius) = _model.Wheel(pick);
+        Vector3 pos = Vector3.Transform(local, root);
+        // Schizza via di lato (dalla sua parte), in alto, con un po' della velocità dell'auto
+        Vector3 outward = Side * (local.X < 0f ? -1f : 1f);
+        float kick = Math.Clamp(violence * 0.25f, 2f, 5f);
+        _loose.Add(new LooseWheel
+        {
+            Mesh = mesh, Pos = pos, Radius = radius * Scale,
+            Vel = Velocity * 0.6f + outward * kick + new Vector3(0f, 2.5f + DamageRng.NextSingle() * 1.5f, 0f),
+            Yaw = Yaw, SpinRate = 8f + DamageRng.NextSingle() * 10f,
+        });
+        Console.WriteLine($"Persa una ruota (ne mancano {LostWheels})");
+    }
+
+    /// <summary>Le ruote staccate: volano, rimbalzano, rotolano piano fino a cadere di piatto; dopo un po' spariscono.</summary>
+    private void UpdateLooseWheels(float dt, WorldMap world, Particles fx)
+    {
+        for (int i = _loose.Count - 1; i >= 0; i--)
+        {
+            var w = _loose[i];
+            w.Age += dt;
+            if (w.Age > LooseWheelLife) { _loose.RemoveAt(i); continue; }
+            w.Vel.Y -= 12f * dt;
+            Vector3 before = w.Pos;
+            w.Pos += w.Vel * dt;
+            // Contro un muro o un ostacolo rimbalza indietro
+            if (!world.IsWalkable(w.Pos with { Y = before.Y }, 0.05f) && world.IsWalkable(before, 0.05f))
+            {
+                w.Pos.X = before.X;
+                w.Pos.Z = before.Z;
+                w.Vel.X *= -0.4f;
+                w.Vel.Z *= -0.4f;
+            }
+            float lying = Noise.Smooth(0.4f, 1f, w.Lean / (MathF.PI * 0.5f));
+            // A terra: il centro sta a un raggio d'altezza in piedi, a mezza larghezza quando è coricata
+            float rest = world.GroundHeight(w.Pos) + Noise.Lerp(w.Radius, 0.07f, lying);
+            if (w.Pos.Y < rest)
+            {
+                w.Pos.Y = rest;
+                if (w.Vel.Y < -2f) fx.Dust(w.Pos with { Y = rest - w.Radius * 0.8f }, 2);
+                w.Vel.Y = MathF.Abs(w.Vel.Y) * 0.35f;
+                if (w.Vel.Y < 0.4f) w.Vel.Y = 0f;
+                // Rotolando perde velocità e piano piano si inclina fino a cadere su un fianco
+                float slow = MathF.Exp(-1.4f * dt);
+                w.Vel.X *= slow;
+                w.Vel.Z *= slow;
+                w.SpinRate *= slow;
+                float rolling = MathF.Min(1f, new Vector2(w.Vel.X, w.Vel.Z).Length() / 4f);
+                w.Lean = MathF.Min(MathF.PI * 0.5f, w.Lean + dt * (0.3f + 2.5f * (1f - rolling)));
+            }
+            w.Spin += w.SpinRate * dt * (1f - lying);
+        }
+    }
+
+    /// <summary>Le ruote staccate da disegnare (nella stessa scala dell'auto).</summary>
+    private void CollectLooseWheels(List<DrawItem> items)
+    {
+        foreach (var w in _loose)
+            items.Add(new DrawItem(w.Mesh, Matrix4x4.CreateScale(Scale) // (la mesh ha il centro nel mozzo)
+                                           * Matrix4x4.CreateRotationX(w.Spin)
+                                           * Matrix4x4.CreateRotationZ(w.Lean) * Matrix4x4.CreateRotationY(w.Yaw)
+                                           * Matrix4x4.CreateTranslation(w.Pos)));
+    }
+
+    // ------------------------------------------------------------------ salto dal ponticello
+
+    private const float JumpSpeed = 7f;    // u/s: passando il colmo di un ponte più forte di così si stacca da terra
+    private const float JumpLift = 0.55f;  // spinta verso l'alto per ogni u/s oltre JumpSpeed
+    private const float Gravity = 14f;     // un po' più della vera: salto breve e deciso, da gioco
+    private bool _airborne;
+    private float _vy;                     // velocità verticale in volo
+    private Bridge? _onBridge;             // il ponte su cui si era al passo prima, e dove lungo il ponte
+    private float _bridgeAlong;
+
+    /// <summary>In volo, staccata da terra (salto dal ponticello).</summary>
+    public bool Airborne => _airborne;
+
+    /// <summary>
+    /// Quota dell'auto: di solito segue il terreno (morbida). Passando il colmo di un ponticello in velocità si stacca
+    /// da terra con una spinta verso l'alto che cresce con la velocità, vola, e riatterra con un tonfo (polvere, un
+    /// rimbalzino se cade forte, e un po' di danno se cade da alto).
+    /// </summary>
+    private void UpdateHeight(float dt, WorldMap world, Particles fx)
+    {
+        float ground = world.GroundHeight(Position);
+        var bridge = world.BridgeUnder(Position);
+        if (!_airborne && bridge != null && bridge == _onBridge)
+        {
+            float along = bridge.Along(Position);
+            float pace = MathF.Abs(_speed);
+            if (pace > JumpSpeed && MathF.Sign(along) != MathF.Sign(_bridgeAlong) && _bridgeAlong != 0f)
+            {
+                _airborne = true;
+                _vy = 1.2f + (pace - JumpSpeed) * JumpLift;
+            }
+        }
+        _onBridge = bridge;
+        _bridgeAlong = bridge?.Along(Position) ?? 0f;
+
+        if (!_airborne)
+        {
+            Position.Y = Noise.Lerp(Position.Y, ground, Noise.Damp(25f, dt));
+            return;
+        }
+        _vy -= Gravity * dt;
+        Position.Y += _vy * dt;
+        if (Position.Y > ground) return;
+        // Atterraggio
+        Position.Y = ground;
+        float fall = -_vy;
+        foreach (float sx in new[] { -0.42f, 0.42f })
+            foreach (float sz in new[] { -0.5f, 0.5f })
+                fx.Dust(Vector3.Transform(new Vector3(sx, 0.05f, sz), RootMatrix), fall > 4f ? 2 : 1);
+        if (fall > 5f) Damage(fall, 0.5f); // tonfo da alto: qualche danno
+        if (fall > 3.5f) _vy = fall * 0.22f; // rimbalzino
+        else { _airborne = false; _vy = 0f; }
     }
 
     private static readonly Random DamageRng = new();
     private float _pull, _pullTimer = 2f; // a vita zero: sterzata non comandata (verso e durata) e attesa della prossima
-    private float _engineSmoke; // attesa del prossimo sbuffo di fumo dal cofano
+    private float _engineSmoke; // attesa del prossimo sbuffo di fumo (davanti in basso e dietro)
+    private float _flameTimer;  // attesa della prossima fiammella
+    private float _sparkTimer;  // attesa delle prossime scintille dei mozzi senza ruota
 
     /// <summary>Spinta ricevuta da un urto (velocità sul piano): si somma al rimbalzo e si smorza da sola.</summary>
     public void Shove(Vector2 velocity)
@@ -284,7 +445,10 @@ public sealed class Car : IDisposable
         _speed = 0f;
         _travelYaw = Yaw;
         _stun = 1f;
-        Health = MathF.Max(0f, Health - 0.15f - 0.35f * Math.Clamp((v - before).Length() / 9f, 0f, 1f)); // preso dal treno
+        float trainHit = Math.Clamp((v - before).Length() / 9f, 0f, 1f);
+        Health = MathF.Max(0f, Health - 0.2f - 0.45f * trainHit); // preso dal treno
+        if (trainHit > 0.35f) LoseWheel(new Vector3(at.X, Position.Y, at.Y), 20f);
+        if (trainHit > 0.8f) LoseWheel(new Vector3(at.X, Position.Y, at.Y), 20f);
         Vector2 hit = v - before;
         // La rotazione viene dalla spinta in avanti del muso (quella di lato è l'auto che scivola via)
         SpinFrom(at, dir * (speed * TrainThrow * CarMass), TrainSpinMax);
@@ -311,6 +475,7 @@ public sealed class Car : IDisposable
 
         Paint = paint ?? new Vector3(0.92f, 0.26f, 0.22f);
         _model = new CarModel(gl, Paint, style);
+        _missing = new bool[_model.WheelCount];
         (HalfWidth, HalfLength) = VehicleBox.Size(style);
         _topSpeed = style == BodyStyle.Tractor ? 4.5f : style == BodyStyle.Sport ? 16f : FastSpeed;
     }
@@ -408,7 +573,7 @@ public sealed class Car : IDisposable
         if (ObstacleNormal(world, tried, yaw) is not { } n) return false;
         float impact = -Vector3.Dot(velocity, n); // quanto si andava dritti contro l'ostacolo
         if (impact < BounceMinImpact) return false;
-        Damage(impact);
+        Damage(impact, 1f, Position - n * (HullOffset + HullRadius));
         // La marcia perde la parte diretta contro l'ostacolo (tutta se lo si prende in pieno, poca di striscio),
         // altrimenti continuerebbe a spingere l'auto contro il muro annullando il rimbalzo
         Vector3 drive = Dir(_travelYaw) * MathF.Sign(_speed);
@@ -455,7 +620,7 @@ public sealed class Car : IDisposable
             Vector2 before = velocity;
             float hit = world.PushMovables(c, HullRadius, ref velocity, CarMass, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
-            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit, Movable); } // rocce, cespugli, pali: più morbidi
+            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit, Movable, contact); } // rocce, cespugli, pali: più morbidi
         }
         // Gli altri veicoli (traffico e auto parcheggiate): si spostano o rimbalzano secondo la loro massa (un trattore
         // quasi non si muove); l'urto si calcola tra i rettangoli veri delle carrozzerie
@@ -464,7 +629,7 @@ public sealed class Car : IDisposable
             Vector2 before = velocity;
             float hit = traffic.PushBox(this, BoxAt(next, newYaw), ref velocity, CarMass, world, out var contact);
             if (hit > hardest) { hardest = hit; where = contact; }
-            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit); } // contro un altro veicolo
+            if (hit > 0f) { SpinFrom(new Vector2(contact.X, contact.Z), (velocity - before) * CarMass); Damage(hit, 1f, contact); } // contro un altro veicolo
             // Come contro un muro: per un attimo il gas non spinge, altrimenti annullerebbe subito il rimbalzo
             if (hit > BounceMinImpact) _stun = MathF.Max(_stun, Math.Clamp(hit * 0.07f, 0.25f, 0.7f));
         }
@@ -582,6 +747,14 @@ public sealed class Car : IDisposable
             _steerIn = Math.Clamp(_steerIn + _pull, -1f, 1f);
         }
         else _pull = 0f;
+        // Senza una ruota l'auto tira dalla parte che manca (il mozzo striscia e frena quel lato): +X locale è a sinistra
+        if (LostWheels > 0 && MathF.Abs(_speed) > 0.3f)
+        {
+            float drag = 0f;
+            for (int i = 0; i < _missing.Length; i++)
+                if (_missing[i]) drag -= MathF.Sign(_model.Wheel(i).At.X) * 0.14f;
+            _steerIn = Math.Clamp(_steerIn + drag * MathF.Sign(_speed), -1f, 1f);
+        }
         _gasIn = Math.Clamp(drive.Y, -1f, 1f);
         bool handbrake = Handbrake;
         // In derapata si sterza (e controsterza) di più: è così che la si guida
@@ -755,7 +928,7 @@ public sealed class Car : IDisposable
         if (pushing && moved < expected * 0.3f) _blockedTimer += dt;
         else _blockedTimer = MathF.Max(0f, _blockedTimer - dt);
 
-        Position.Y = Noise.Lerp(Position.Y, world.GroundHeight(Position), Noise.Damp(25f, dt));
+        UpdateHeight(dt, world, fx);
 
         // Luci: stop accesi in frenata (e in retro), con un breve strascico per non sfarfallare
         bool stopLights = (braking && !coasting && MathF.Abs(_speed) > 0.3f) || _speed < -0.05f;
@@ -768,8 +941,19 @@ public sealed class Car : IDisposable
         // Assetto: segue il terreno (ponti ad arco, pendii) e si inclina in curva e in frenata
         float hF = world.GroundHeight(Position + Forward * 0.6f), hB = world.GroundHeight(Position - Forward * 0.6f);
         float hR = world.GroundHeight(Position + Side * 0.4f), hL = world.GroundHeight(Position - Side * 0.4f);
-        _slopePitch = Noise.Lerp(_slopePitch, Math.Clamp(MathF.Atan2(hB - hF, 1.2f), -0.4f, 0.4f), Noise.Damp(12f, dt));
-        _slopeRoll = Noise.Lerp(_slopeRoll, Math.Clamp(MathF.Atan2(hR - hL, 0.8f), -0.3f, 0.3f), Noise.Damp(12f, dt));
+        // Senza una ruota la scocca si abbassa da quell'angolo (pende di lato e di muso o di coda)
+        float leanPitch = 0f, leanRoll = 0f;
+        for (int i = 0; i < _missing.Length; i++)
+            if (_missing[i])
+            {
+                var at = _model.Wheel(i).At;
+                leanRoll -= MathF.Sign(at.X) * 0.09f;
+                leanPitch += MathF.Sign(at.Z) * 0.07f;
+            }
+        // In volo (salto dal ponticello) il muso segue la traiettoria: su salendo, giù scendendo
+        float pitchTo = _airborne ? Math.Clamp(-_vy * 0.05f, -0.3f, 0.3f) : Math.Clamp(MathF.Atan2(hB - hF, 1.2f), -0.4f, 0.4f);
+        _slopePitch = Noise.Lerp(_slopePitch, pitchTo + leanPitch, Noise.Damp(_airborne ? 4f : 12f, dt));
+        _slopeRoll = Noise.Lerp(_slopeRoll, (_airborne ? 0f : Math.Clamp(MathF.Atan2(hR - hL, 0.8f), -0.3f, 0.3f)) + leanRoll, Noise.Damp(12f, dt));
         _tilt = Noise.Lerp(_tilt, Math.Clamp(_accel * 0.012f, -0.09f, 0.09f), Noise.Damp(8f, dt));
         _roll = Noise.Lerp(_roll, Math.Clamp(_yawRate * _speed * 0.012f, -0.12f, 0.12f), Noise.Damp(8f, dt));
 
@@ -792,16 +976,48 @@ public sealed class Car : IDisposable
                     fx.Dust(Vector3.Transform(new Vector3(sx, 0.05f, sz), RootMatrix), 1);
         }
 
-        // Malridotta (da metà vita in giù) fuma dal cofano: sbuffi sempre più fitti e scuri quanto più è rovinata
+        // Malridotta (da metà vita in giù) fuma: dal muso in basso (il motore) e da dietro (lo scarico), a sbuffi
+        // alterni sempre più fitti e scuri quanto più è rovinata
         if (Wear > 0f)
         {
             _engineSmoke -= dt;
             if (_engineSmoke <= 0f)
             {
-                _engineSmoke = Noise.Lerp(0.7f, 0.06f, Wear) * (0.7f + 0.6f * DamageRng.NextSingle());
-                fx.Smoke(Vector3.Transform(new Vector3(0f, 0.42f, 0.42f), RootMatrix), Velocity, Wear);
+                _engineSmoke = Noise.Lerp(0.5f, 0.035f, Wear) * (0.7f + 0.6f * DamageRng.NextSingle());
+                bool front = DamageRng.Next(3) != 0; // più dal motore che dallo scarico
+                var local = front ? new Vector3((DamageRng.NextSingle() - 0.5f) * 0.4f, 0.16f, 0.62f)
+                                  : new Vector3(-0.22f, 0.13f, -0.64f);
+                fx.Smoke(Vector3.Transform(local, RootMatrix), Velocity, MathF.Min(1f, 0.35f + Wear));
             }
         }
+        // Messa malissimo: col fumo anche fiammelle dal vano motore, sempre più frequenti fino a vita zero
+        if (Health < FlamesFrom)
+        {
+            _flameTimer -= dt;
+            if (_flameTimer <= 0f)
+            {
+                float fire = 1f - Health / FlamesFrom;
+                _flameTimer = Noise.Lerp(0.25f, 0.03f, fire) * (0.6f + 0.8f * DamageRng.NextSingle());
+                var local = new Vector3((DamageRng.NextSingle() - 0.5f) * 0.45f, 0.22f + DamageRng.NextSingle() * 0.1f, 0.58f);
+                fx.Flame(Vector3.Transform(local, RootMatrix), Velocity);
+            }
+        }
+        // Senza una ruota il mozzo striscia sull'asfalto: scintille all'indietro, tante quanto si va veloci
+        if (LostWheels > 0 && MathF.Abs(_speed) > 1f)
+        {
+            _sparkTimer -= dt;
+            if (_sparkTimer <= 0f)
+            {
+                _sparkTimer = Noise.Lerp(0.08f, 0.02f, Math.Clamp(MathF.Abs(_speed) / FastSpeed, 0f, 1f));
+                for (int i = 0; i < _missing.Length; i++)
+                    if (_missing[i])
+                    {
+                        var at = _model.Wheel(i).At;
+                        fx.Sparks(Vector3.Transform(new Vector3(at.X, 0.02f, at.Z), RootMatrix), -Forward * MathF.Sign(_speed), 2);
+                    }
+            }
+        }
+        UpdateLooseWheels(dt, world, fx);
 
         // Sullo sterrato le gomme posteriori alzano polvere: più fitta e lunga con la velocità e in derapata
         _dirtTimer -= dt;
@@ -857,7 +1073,8 @@ public sealed class Car : IDisposable
                        + MathF.Abs(MathF.Sin(_spin * 0.7f)) * 0.012f * MathF.Min(MathF.Abs(_speed) / FastSpeed, 1f);
         Matrix4x4 body = Matrix4x4.CreateRotationZ(_roll) * Matrix4x4.CreateRotationX(-_tilt)
                          * Matrix4x4.CreateTranslation(0, bounce, 0) * root;
-        _model.Collect(items, root, body, _spin, _steer, Headlights, BrakeLight, _speed < -0.05f);
+        _model.Collect(items, root, body, _spin, _steer, Headlights, BrakeLight, _speed < -0.05f, _missing);
+        CollectLooseWheels(items);
     }
 
     public void Dispose() => _model.Dispose();

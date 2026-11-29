@@ -11,14 +11,14 @@ public sealed class Particles : IDisposable
     {
         public Vector3 Pos, Vel;
         public float Age, Life, Size, Spin;
-        public bool Ember, Cloud, Shard, Smoke;
+        public bool Ember, Cloud, Shard, Smoke, Flame;
         public float Dark;  // fumo: 0 grigio chiaro, 1 quasi nero
         public float Floor; // le schegge cadono fin qui e rimbalzano
     }
 
     private readonly List<P> _list = new();
     private readonly Random _rng = new();
-    private readonly Mesh _dust, _ember, _cloud, _shard, _smoke, _smokeDark;
+    private readonly Mesh _dust, _ember, _cloud, _shard, _smoke, _smokeDark, _flame, _flameCore;
 
     public Particles(GL gl)
     {
@@ -40,6 +40,12 @@ public sealed class Particles : IDisposable
         mb = new MeshBuilder();
         mb.AddIcosphere(Vector3.Zero, Vector3.One * 0.5f, 0, new Vector3(0.2f, 0.2f, 0.22f));
         _smokeDark = mb.Build(gl);
+        mb = new MeshBuilder();
+        mb.AddIcosphere(Vector3.Zero, Vector3.One * 0.5f, 0, new Vector3(1f, 0.42f, 0.08f));
+        _flame = mb.Build(gl);
+        mb = new MeshBuilder();
+        mb.AddIcosphere(Vector3.Zero, Vector3.One * 0.5f, 0, new Vector3(1f, 0.85f, 0.3f));
+        _flameCore = mb.Build(gl);
     }
 
     /// <summary>
@@ -117,6 +123,37 @@ public sealed class Particles : IDisposable
             Dark = dark,
         });
 
+    /// <summary>
+    /// Fiammella dal vano motore di un'auto messa malissimo: una lingua di fuoco luminosa (gialla dentro, arancione
+    /// fuori) che sale veloce, tremola e si spegne in un attimo. <paramref name="drift"/> è la velocità dell'auto.
+    /// </summary>
+    public void Flame(Vector3 pos, Vector3 drift) =>
+        _list.Add(new P
+        {
+            Pos = pos + new Vector3(R(-0.1f, 0.1f), 0f, R(-0.1f, 0.1f)),
+            Vel = drift * 0.6f + new Vector3(R(-0.25f, 0.25f), R(1.4f, 2.6f), R(-0.25f, 0.25f)),
+            Life = R(0.25f, 0.5f),
+            Size = R(0.09f, 0.17f),
+            Spin = R(-8f, 8f),
+            Flame = true,
+            Dark = _rng.NextSingle(), // (qui: quale delle due tinte)
+        });
+
+    /// <summary>Scintille del mozzo che striscia sull'asfalto (auto senza una ruota): schizzano via all'indietro.</summary>
+    public void Sparks(Vector3 pos, Vector3 back, int count = 2)
+    {
+        for (int i = 0; i < count; i++)
+            _list.Add(new P
+            {
+                Pos = pos + new Vector3(R(-0.05f, 0.05f), 0.02f, R(-0.05f, 0.05f)),
+                Vel = back * R(1.5f, 3.5f) + new Vector3(R(-0.8f, 0.8f), R(0.5f, 1.6f), R(-0.8f, 0.8f)),
+                Life = R(0.15f, 0.35f),
+                Size = R(0.025f, 0.045f),
+                Spin = R(-12f, 12f),
+                Ember = true,
+            });
+    }
+
     public void Ember(Vector3 pos) =>
         _list.Add(new P
         {
@@ -146,7 +183,7 @@ public sealed class Particles : IDisposable
                     p.Spin *= 0.5f;
                 }
             }
-            else p.Vel *= MathF.Exp((p.Smoke ? -0.6f : p.Cloud ? -1.6f : -2.5f) * dt);
+            else p.Vel *= MathF.Exp((p.Smoke ? -0.6f : p.Flame ? -1f : p.Cloud ? -1.6f : -2.5f) * dt);
             if (p.Ember) p.Pos.X += MathF.Sin(p.Age * 7f + p.Spin) * 0.3f * dt;
             _list[i] = p;
         }
@@ -159,13 +196,17 @@ public sealed class Particles : IDisposable
             float t = p.Age / p.Life;
             float s = p.Size * (p.Shard ? 1f - Roads.World.Noise.Smooth(0.7f, 1f, t)
                 : p.Ember ? 1f - t
+                : p.Flame ? (1f - t) * (0.8f + 0.4f * MathF.Sin(p.Age * 40f + p.Spin)) // si restringe tremolando
                 : p.Cloud ? MathF.Sqrt(MathF.Min(1f, t * 4f)) * (1f - t * t) * (1f + t)  // si gonfia e poi svanisce
                 : MathF.Sin(MathF.PI * MathF.Min(1f, t * 1.3f + 0.15f)));
             if (s <= 0.001f) continue;
-            var m = Matrix4x4.CreateScale(s) * Matrix4x4.CreateRotationY(p.Age * p.Spin)
+            // Le fiamme sono lingue: più alte che larghe
+            var scale = p.Flame ? Matrix4x4.CreateScale(s, s * 1.8f, s) : Matrix4x4.CreateScale(s);
+            var m = scale * Matrix4x4.CreateRotationY(p.Age * p.Spin)
                     * (p.Shard ? Matrix4x4.CreateRotationX(p.Age * p.Spin * 0.7f) : Matrix4x4.Identity) * Matrix4x4.CreateTranslation(p.Pos);
-            items.Add(new DrawItem(p.Shard ? _shard : p.Ember ? _ember : p.Smoke ? (p.Dark > 0.5f ? _smokeDark : _smoke) : p.Cloud ? _cloud : _dust, m,
-                                   p.Shard || p.Smoke ? 0f : p.Ember ? 1f : p.Cloud ? 0.15f : 0.3f, CastShadow: false));
+            var mesh = p.Shard ? _shard : p.Ember ? _ember : p.Flame ? (p.Dark > 0.45f ? _flame : _flameCore)
+                     : p.Smoke ? (p.Dark > 0.5f ? _smokeDark : _smoke) : p.Cloud ? _cloud : _dust;
+            items.Add(new DrawItem(mesh, m, p.Shard || p.Smoke ? 0f : p.Ember || p.Flame ? 1.3f : p.Cloud ? 0.15f : 0.3f, CastShadow: false));
         }
     }
 
@@ -177,5 +218,7 @@ public sealed class Particles : IDisposable
         _shard.Dispose();
         _smoke.Dispose();
         _smokeDark.Dispose();
+        _flame.Dispose();
+        _flameCore.Dispose();
     }
 }
