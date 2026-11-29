@@ -31,6 +31,7 @@ public sealed class Trains : IDisposable
         public float Speed, Dwell;
         public int NextStop;
         public int At = -1;         // stazione dove il treno è fermo (-1 in viaggio)
+        public float Stuck;         // dopo uno schianto: secondi in cui resta fermo, bloccato
     }
 
     private readonly List<Consist> _consists = new();
@@ -304,6 +305,39 @@ public sealed class Trains : IDisposable
     /// <summary>Entro questa distanza dal punto di fermata, fermi, le porte si aprono.</summary>
     private const float DoorWindow = 4f;
 
+    /// <summary>Velocità di avvicinamento oltre la quale prendere il treno davanti è uno schianto (circa 14 km/h).</summary>
+    private const float CrashSpeed = 2f;
+    /// <summary>Secondi in cui i due treni restano fermi dopo lo schianto.</summary>
+    private const float StuckTime = 6f;
+
+    private (Vector2 At, Vector2 Dir, float Strength)? _crash;
+
+    /// <summary>
+    /// Il treno guidato ha appena preso quello davanti: dove (punto del binario, direzione di marcia) e quanto forte
+    /// (velocità di avvicinamento). Lo si legge una volta: per scintille, botta e scossone.
+    /// </summary>
+    public bool TakeCrash(out Vector2 at, out Vector2 dir, out float strength)
+    {
+        (at, dir, strength) = _crash ?? default;
+        bool any = _crash != null;
+        _crash = null;
+        return any;
+    }
+
+    /// <summary>Test: il treno davanti a quello su cui si viaggia si mette fermo <paramref name="dist"/> unità avanti.</summary>
+    public void PlaceAheadForTest(float dist, float wait)
+    {
+        if (_consists.Count < 2) return;
+        var ahead = _consists[(_ride + 1) % _consists.Count];
+        ahead.Head = _rail.Wrap(Ride.Head + dist + TrainLength);
+        ahead.Speed = 0f;
+        ahead.At = -1;
+        ahead.Dwell = wait;
+    }
+
+    /// <summary>Il treno su cui si viaggia è bloccato dopo uno schianto (secondi che mancano, 0 se no).</summary>
+    public float RideStuck => _consists.Count > 0 ? MathF.Max(Ride.Stuck, 0f) : 0f;
+
     /// <summary>Velocità del treno su cui si viaggia (unità al secondo).</summary>
     public float RideSpeed => _consists.Count > 0 ? Ride.Speed : 0f;
 
@@ -353,15 +387,46 @@ public sealed class Trains : IDisposable
     {
         var t = _consists[k];
         float v = t.Speed;
-        if (DriveInput > 0.1f) v += DriveAccel * DriveInput * dt;
+        if (t.Stuck > 0f)
+        {
+            // Dopo lo schianto si resta bloccati un po', qualunque comando si dia
+            t.Stuck -= dt;
+            v = 0f;
+        }
+        else if (DriveInput > 0.1f) v += DriveAccel * DriveInput * dt;
         else if (DriveInput < -0.1f) v -= DriveBrake * -DriveInput * dt;
         else v -= Coast * dt;
         v = Math.Clamp(v, 0f, MaxDriveSpeed);
         if (_consists.Count > 1)
         {
+            // Il treno davanti: piano lo si tocca e lo si spinge (le velocità si dividono, come due masse uguali, e
+            // finché si spinge si resta attaccati); forte è uno schianto: botta, scintille, entrambi fermi e bloccati
             var ahead = _consists[(k + 1) % _consists.Count];
             float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength));
-            if (gap < v * dt + 0.3f) v = MathF.Min(v, ahead.Speed); // (lo scontro vero è la tappa dopo)
+            if (gap < v * dt + 0.3f)
+            {
+                float closing = v - ahead.Speed;
+                if (closing > CrashSpeed)
+                {
+                    v = 0f;
+                    ahead.Speed = 0f;
+                    t.Stuck = ahead.Stuck = StuckTime;
+                    ahead.Head = _rail.Wrap(ahead.Head + MathF.Min(closing * 0.25f, 1.2f)); // il colpo lo spinge avanti
+                    if (ahead.Dwell > 0f) ahead.Dwell = MathF.Max(ahead.Dwell, StuckTime);
+                    _crash = (_rail.At(t.Head), _rail.Tangent(t.Head), closing);
+                }
+                else if (closing > 0f)
+                {
+                    // Spinta: chi è davanti prende la velocità comune e viene portato avanti, a contatto
+                    float common = (v + ahead.Speed) * 0.5f;
+                    if (closing > 0.6f) _crash = (_rail.At(t.Head), _rail.Tangent(t.Head), closing * 0.3f); // colpetto
+                    v = common;
+                    ahead.Speed = MathF.Max(ahead.Speed, common);
+                }
+                float touch = _rail.Ahead(_rail.Wrap(t.Head + v * dt), _rail.Wrap(ahead.Head - TrainLength));
+                if (touch < 0.3f || touch > _rail.Length - 1f)
+                    ahead.Head = _rail.Wrap(t.Head + v * dt + 0.3f + TrainLength);
+            }
         }
         t.Speed = v;
         t.Head = _rail.Wrap(t.Head + v * dt);
@@ -400,6 +465,13 @@ public sealed class Trains : IDisposable
             if (Driving && k == _ride)
             {
                 DriveConsist(k, dt);
+                continue;
+            }
+            if (t.Stuck > 0f)
+            {
+                // Preso dal treno guidato dal giocatore: resta fermo un po' prima di ripartire
+                t.Stuck -= dt;
+                t.Speed = 0f;
                 continue;
             }
             if (t.Dwell > 0f)

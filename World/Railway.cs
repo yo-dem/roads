@@ -217,7 +217,9 @@ public sealed partial class Railway
     /// <summary>Traccia l'anello attorno alla città, trova i passaggi a livello e mette le stazioni.</summary>
     public static Railway Build(RoadNetwork net, GameMap map)
     {
-        var rail = new Railway();
+        // Due treni sull'anello, nello stesso verso (con quattro stazioni partono da due opposte): chi guida può
+        // raggiungere quello davanti
+        var rail = new Railway { TrainCount = 2 };
         var city = net.Settlements.FirstOrDefault(s => s.City);
         if (city == null) return rail;
 

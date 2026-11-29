@@ -57,6 +57,7 @@ public sealed class DebugOptions
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
+    public float? TrainAhead;      // con Driver: il treno davanti fermo a questa distanza (test del tamponamento)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
     public List<(Vector2 Move, float Until)> Moves { get; } = new(); // WASD simulati: X = A/D, Y = S/W (test)
     public List<(float PixelsPerSecond, float Until)> MouseSteer { get; } = new(); // mouse simulato in auto (test)
@@ -701,6 +702,7 @@ public sealed partial class Game : IDisposable
                     _cabin = Trains.DriverSeat;
                     _driving = true;
                     _trains.TakeControl();
+                    if (_debug.TrainAhead is { } dist) _trains.PlaceAheadForTest(dist, 20f);
                 }
                 _cabinTilt = CabinTiltRest;
                 _kid.SizeScale = Trains.InsideScale; // dentro si è più piccoli: la carrozza diventa grande
@@ -724,6 +726,29 @@ public sealed partial class Game : IDisposable
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
         _trains?.Update(dt, new Vector2(ActivePos.X, ActivePos.Z));
+        // Il treno guidato ha preso quello davanti: scintille e schegge tra i due, la botta, e chi è a bordo sente lo
+        // scossone (la camera trema; in piedi si viene sbalzati in avanti)
+        if (_trains != null && _trains.TakeCrash(out var trainAt, out var trainDir, out float trainHit))
+        {
+            var p3 = new Vector3(trainAt.X, Terrain.Height(trainAt.X, trainAt.Y) + 1.3f, trainAt.Y);
+            _particles.Shards(p3, trainDir, trainHit * 1.5f);
+            _particles.Dust(p3 with { Y = p3.Y - 1f }, 4 + (int)(trainHit * 2f));
+            CrashSound(trainAt, MathF.Min(trainHit / 5f, 1.5f));
+            if (_onTrain)
+            {
+                _trainShake = MathF.Max(_trainShake, Math.Clamp(trainHit / 6f, 0.15f, 1f));
+                if (_seat < 0 && !_driving)
+                {
+                    float r = Villager.Radius * Trains.InsideScale;
+                    for (float push = MathF.Min(trainHit * 0.08f, 0.6f); push > 0.02f; push *= 0.5f)
+                    {
+                        var to = _cabin + new Vector2(0f, push);
+                        if (Trains.FreeInside(to, r, _trains.InLoco)) { _cabin = to; break; }
+                    }
+                }
+            }
+        }
+        _trainShake = MathF.Max(0f, _trainShake - dt * 1.2f);
         if (_trains != null)
         {
             // L'auto del giocatore, quelle parcheggiate (anche quella lasciata sul binario scendendo) e il traffico
@@ -1703,6 +1728,21 @@ public sealed partial class Game : IDisposable
     /// <summary>
     /// Il posto più vicino a dove si è e si guarda (nel corridoio accanto alla fila, entro un passo e mezzo), -1 se nessuno.
     /// </summary>
+    private float _trainShake; // scossone dopo uno schianto del treno: 1 forte, cala a 0 in meno di un secondo
+
+    /// <summary>La camera dentro il treno, che trema con lo scossone (occhi e punto guardato insieme, a scatti).</summary>
+    private void FixShaken(Vector3 eye, Vector3 look)
+    {
+        if (_trainShake > 0f)
+        {
+            float a = _trainShake * _trainShake * 0.06f;
+            var jolt = new Vector3(_rng.NextSingle() - 0.5f, (_rng.NextSingle() - 0.5f) * 0.6f, _rng.NextSingle() - 0.5f) * a;
+            eye += jolt;
+            look += jolt * 2.5f;
+        }
+        _camera.Fix(eye, look);
+    }
+
     /// <summary>In cabina, abbastanza vicini al sedile del macchinista per sedersi ai comandi?</summary>
     private bool NearDriverSeat() =>
         _onTrain && _seat < 0 && !_driving && _trains?.InLoco == true && Vector2.Distance(_cabin, Trains.DriverSeat) < 0.5f;
@@ -1781,7 +1821,7 @@ public sealed partial class Game : IDisposable
             _kid.Hide();
             _kid.Position = W(driverPos.X, Trains.Floor + 0.2f, driverPos.Y);
             _kid.Yaw = carYaw;
-            _camera.Fix(eye, look);
+            FixShaken(eye, look);
             return;
         }
 
@@ -1796,7 +1836,7 @@ public sealed partial class Game : IDisposable
             _kid.Hide();
             _kid.Position = W(s.X, Trains.Floor + 0.2f, s.Z); // per mappe e caricamento del territorio
             _kid.Yaw = carYaw;
-            _camera.Fix(eye, look);
+            FixShaken(eye, look);
             return;
         }
 
@@ -1860,7 +1900,7 @@ public sealed partial class Game : IDisposable
         _kidAlpha = 1f - 0.88f * Noise.Smooth(0.05f, 0.3f, -tilt);
         Vector3 eyeAt = W(back.X, Trains.Floor + camY, back.Y);
         Vector3 target = W(pivot.X, Trains.Floor + targetY, pivot.Y);
-        _camera.Fix(eyeAt, target);
+        FixShaken(eyeAt, target);
     }
 
     /// <summary>Nel titolo, in treno: cosa si può fare, dove si è fermi e quando si riparte.</summary>
@@ -1870,7 +1910,8 @@ public sealed partial class Game : IDisposable
         {
             // (un'unità del mondo è circa due metri)
             int kmh = (int)MathF.Round(_trains.RideSpeed * 7.2f);
-            string doors = _trains.StoppedAt is { } at ? $"fermi a {at.Name}, porte aperte" : _trains.RideSpeed < 0.05f ? "fermi" : "in marcia";
+            string doors = _trains.RideStuck > 0f ? $"bloccati dopo lo schianto ({_trains.RideStuck:F0} s)"
+                : _trains.StoppedAt is { } at ? $"fermi a {at.Name}, porte aperte" : _trains.RideSpeed < 0.05f ? "fermi" : "in marcia";
             return $"  |  alla guida del treno: {kmh} km/h, {doors}  |  W accelera, S frena, E per alzarsi"
                    + (_farView ? ", 1 per tornare in cabina" : ", 2 per la visuale dall'alto");
         }
