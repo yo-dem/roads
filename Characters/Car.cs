@@ -363,7 +363,7 @@ public sealed class Car : IDisposable
     // ------------------------------------------------------------------ salto dal ponticello
 
     private const float JumpSpeed = 7f;    // u/s: passando il colmo di un ponte più forte di così si stacca da terra
-    private const float JumpLead = 0.1f;   // ci si stacca quando al colmo manca questa quota della lunghezza del ponte
+    private const float JumpLead = 0.18f;   // ci si stacca quando al colmo manca questa quota della lunghezza del ponte
     private const float JumpLift = 0.55f;  // spinta verso l'alto per ogni u/s oltre JumpSpeed
     private const float Gravity = 14f;     // un po' più della vera: salto breve e deciso, da gioco
     private bool _airborne;
@@ -390,7 +390,7 @@ public sealed class Car : IDisposable
             float along = bridge.Along(Position);
             float pace = MathF.Abs(_speed);
             float travel = MathF.Sign(along - _bridgeAlong);
-            float lead = MathF.Max(0.5f, bridge.Span * JumpLead);
+            float lead = MathF.Max(0.9f, bridge.Span * JumpLead);
             float aheadNow = -along * travel, aheadBefore = -_bridgeAlong * travel; // distanza dal colmo davanti a sé
             if (pace > JumpSpeed && travel != 0f && aheadBefore > lead && aheadNow <= lead && aheadNow > -lead)
             {
