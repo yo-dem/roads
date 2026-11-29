@@ -384,7 +384,7 @@ public sealed partial class Game : IDisposable
 
     // Lontano abbastanza da vedere i punti di riferimento all'altro capo dell'isola; vicino abbastanza per i vagoni
     private Matrix4x4 Projection(float aspect) =>
-        Matrix4x4.CreatePerspectiveFieldOfView(_fov, aspect, _onTrain ? 0.08f : 0.3f, 1200f);
+        Matrix4x4.CreatePerspectiveFieldOfView(_fov, aspect, _onTrain && !_farView ? 0.08f : 0.3f, 1200f);
 
     // ------------------------------------------------------------------ profilo (--profilo)
     private readonly System.Diagnostics.Stopwatch _prof = new();
@@ -775,7 +775,7 @@ public sealed partial class Game : IDisposable
         // In derapata la camera da dietro segue la direzione di marcia, così si vede l'auto di traverso
         // A piedi la visuale da dietro segue il personaggio come se fosse una mini auto
         // In treno la camera sta dietro la carrozza, larga come dietro l'auto (walk: false)
-        _fov = Noise.Lerp(_fov, !_onTrain ? FieldOfView : _seat >= 0 ? SeatFov : CabinFov, Noise.Damp(6f, dt));
+        _fov = Noise.Lerp(_fov, !_onTrain || _farView ? FieldOfView : _seat >= 0 ? SeatFov : CabinFov, Noise.Damp(6f, dt));
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (!_onTrain)
         {
@@ -1707,6 +1707,25 @@ public sealed partial class Game : IDisposable
         float carYaw = MathF.Atan2(m.M31, m.M33); // direzione della marcia (asse +Z locale nel mondo)
         const float k = Trains.InsideScale;
 
+        // Visuale dall'alto (tasto 2), come in auto: la camera segue il treno da fuori e si vede la carrozza intera.
+        // Il personaggio resta dove era (seduto o in piedi) e non cammina; col tasto 1 si torna dentro
+        _trains.Inside = !_farView;
+        if (_farView)
+        {
+            var (pos, yaw) = _trains.Seat;
+            if (_seat >= 0)
+            {
+                var s = Trains.Seats[_seat];
+                _kid.Hide();
+                _kid.Position = W(s.X, Trains.Floor + 0.2f, s.Z);
+            }
+            else _kid.Position = W(_cabin.X, Trains.Floor, _cabin.Y);
+            _kid.Yaw = carYaw + (_seat >= 0 ? 0f : _cabinYaw);
+            _camera.Unfix();
+            _camera.Update(dt, pos, chase: false, yaw);
+            return;
+        }
+
         if (_seat >= 0)
         {
             var s = Trains.Seats[_seat];
@@ -1758,7 +1777,8 @@ public sealed partial class Game : IDisposable
     private string TrainStatus()
     {
         string where = _trains?.StoppedAt is { } st ? $"fermi a {st.Name} (si riparte tra {_trains.DepartsIn:F0} s)" : "in viaggio";
-        string hint = _seat >= 0 ? "seduti: mouse per guardare, E per alzarsi"
+        string hint = _farView ? "visuale dall'alto: 1 per tornare dentro la carrozza"
+            : _seat >= 0 ? "seduti: mouse per guardare, E per alzarsi"
             : NearSeat() >= 0 ? "E per sedersi"
             : _cabin.Y > Trains.DoorZ - 0.35f && _trains?.StoppedAt != null ? "E per scendere"
             : "WASD o frecce per camminare, Shift per correre, mouse per guardare; le porte nel vestibolo davanti";
