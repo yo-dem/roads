@@ -178,6 +178,23 @@ public sealed partial class Railway
     }
 
     /// <summary>
+    /// Se il punto è sulla banchina, il punto della sua mezzeria alla stessa altezza lungo il binario: il piano della
+    /// banchina è orizzontale in larghezza, alla quota del terreno lì più l'altezza della banchina (come la disegna Zone).
+    /// </summary>
+    public Vector2? PlatformCenter(Vector2 p)
+    {
+        if (!Exists) return null;
+        float d = Distance(p.X, p.Y, out float along);
+        if (d > BallastHalf + PlatformWidth + 1f) return null;
+        var st = StationNear(along, 0f);
+        if (st == null) return null;
+        Vector2 t = Tangent(along), n = new(-t.Y, t.X);
+        float off = Vector2.Dot(p - At(along), n) * st.Side;
+        if (off < BallastHalf + 0.2f || off > BallastHalf + 0.2f + PlatformWidth) return null;
+        return At(along) + n * st.Side * (BallastHalf + 0.2f + PlatformWidth * 0.5f);
+    }
+
+    /// <summary>
     /// Il punto è nella fascia della ferrovia (massicciata, margine, banchine e pensiline delle stazioni)? Lì non si
     /// costruisce e non crescono alberi.
     /// </summary>

@@ -222,15 +222,41 @@ public sealed partial class Zone
         {
             float off = st.Side * (Railway.BallastHalf + 0.2f + Railway.PlatformWidth * 0.5f);
             float H = st.HalfLength;
-            // Banchina (a pezzetti, ognuno nel suo pezzo di territorio)
+            // Banchina (a pezzetti, ognuno nel suo pezzo di territorio). Il piano è orizzontale in larghezza, alla quota
+            // del terreno sulla mezzeria più l'altezza della banchina: la stessa che usa chi ci cammina (Railway.PlatformTop).
+            // I fianchi scendono fino sotto il punto più basso del terreno lì sotto, le teste chiudono le due estremità.
+            float halfW = Railway.PlatformWidth * 0.5f;
+            float Top(float s) { var c = RailLocal(rail, s, off); return HeightLocal(c.X, c.Z) + Railway.PlatformHeight; }
+            float Low(float s)
+            {
+                float low = float.MaxValue;
+                foreach (float o in new[] { off - halfW, off, off + halfW })
+                {
+                    var p = RailLocal(rail, s, o);
+                    low = MathF.Min(low, HeightLocal(p.X, p.Z));
+                }
+                return low - 0.15f;
+            }
+            float edge = st.Side * (Railway.BallastHalf + 0.2f + 0.22f);
             for (float s = st.S - H; s < st.S + H - 0.01f; s += 1f)
             {
                 float s1 = MathF.Min(s + 1f, st.S + H);
                 if (!MidInZone(rail, s, s1)) continue;
-                RailStrip(mb, rail, s, s1, off, Railway.PlatformWidth, Railway.PlatformHeight, Railway.PlatformHeight + 0.1f,
-                          PlatformStone, PlatformStone * 0.78f);
-                float edge = st.Side * (Railway.BallastHalf + 0.2f + 0.22f);
-                RailStrip(mb, rail, s, s1, edge, 0.12f, Railway.PlatformHeight + 0.01f, 0.01f, SafetyLine, SafetyLine);
+                float ya = Top(s), yb = Top(s1);
+                float drop = MathF.Max(ya - Low(s), yb - Low(s1));
+                RailStripAt(mb, rail, s, s1, off, Railway.PlatformWidth, ya, yb, drop, PlatformStone, PlatformStone * 0.78f);
+                // La linea gialla appena sopra il piano della banchina (non alla quota del terreno sotto di lei, più bassa)
+                RailStripAt(mb, rail, s, s1, edge, 0.12f, ya + 0.012f, yb + 0.012f, 0.012f, SafetyLine, SafetyLine);
+                // Teste della banchina
+                foreach (var (sc, y, outward) in new[] { (s, ya, -1f), (s1, yb, 1f) })
+                {
+                    if (outward < 0f ? s > st.S - H + 0.01f : s1 < st.S + H - 0.01f) continue;
+                    Vector3 p0 = RailLocal(rail, sc, off - halfW), p1 = RailLocal(rail, sc, off + halfW);
+                    p0.Y = p1.Y = y;
+                    var down = new Vector3(0f, drop, 0f);
+                    mb.AddQuad(p0 - down, p1 - down, p1, p0, PlatformStone * 0.85f);
+                    mb.AddQuad(p1 - down, p0 - down, p0, p1, PlatformStone * 0.85f);
+                }
             }
             // (Sulla banchina si sale a piedi, vedi PathLift; le auto no, vedi Railway.OnPlatform in Car)
 
