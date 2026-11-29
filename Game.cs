@@ -156,6 +156,8 @@ public sealed partial class Game : IDisposable
         _keyboard.KeyDown += (_, key, _) =>
         {
             // Esc mette in pausa (e libera il mouse); in pausa Esc esce, un altro tasto o un clic riprende
+            if (key == Key.Escape && _garage != null && !_paused) { LeaveGarage(); return; } // nel garage Esc fa uscire
+            if (_garage != null && !_paused && GarageKey(key)) return; // nel garage le frecce scelgono nel pannello
             if (key == Key.Escape) { if (_paused) _window.Close(); else _paused = true; return; }
             if (_paused) { _paused = false; return; }
             // La visuale cambia solo con questi tasti e resta quella scelta
@@ -193,6 +195,8 @@ public sealed partial class Game : IDisposable
                     LookAround(delta);
                     return;
                 }
+                // Nel garage, tasto sinistro premuto e trascinando si gira la pedana con l'auto
+                if (_garageDrag && _garage != null) { _garageYaw += delta.X * 0.012f; return; }
                 // Visuale lontana: tasto destro premuto e trascinando si ruota la visuale
                 if (_rightHeld)
                 {
@@ -205,6 +209,7 @@ public sealed partial class Game : IDisposable
             {
                 if (_paused) { if (button == MouseButton.Left) _paused = false; return; }
                 if (button == MouseButton.Left && _bigMap) MapClick(m.Position); // sulla mappa: punto da seguire
+                if (button == MouseButton.Left && _garage != null) { _garageDrag = true; _lastMouse = m.Position; GarageClick(m.Position); return; } // nel garage: si gira la pedana trascinando
                 if (button != MouseButton.Right) return;
                 _rightHeld = true;
                 _lastMouse = m.Position;
@@ -212,6 +217,7 @@ public sealed partial class Game : IDisposable
             mouse.MouseUp += (_, button) =>
             {
                 if (button == MouseButton.Right) _rightHeld = false;
+                if (button == MouseButton.Left) _garageDrag = false;
             };
         }
 
@@ -773,8 +779,9 @@ public sealed partial class Game : IDisposable
             // Freno a mano (spazio): tirato in velocità con lo sterzo fa entrare in curva in derapata
             _player.Handbrake = _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake
                                 || (_time >= _debug.HandbrakeFrom && _time < _debug.HandbrakeUntil);
-            if (_garage != null) { steerIn = throttleIn = 0f; _player.Handbrake = true; } // nel garage l'auto sta ferma
-            _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
+            if (_garage != null) UpdateGarage(dt, steerIn, moveY); // nel garage l'auto sta sulla pedana (vedi Game.Garage.cs)
+            else
+                _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
         if (_trains != null) _trains.Aboard = _onTrain; // (i fari del treno li comanda chi è a bordo)
@@ -864,13 +871,14 @@ public sealed partial class Game : IDisposable
         // In derapata la camera da dietro segue la direzione di marcia, così si vede l'auto di traverso
         // A piedi la visuale da dietro segue il personaggio come se fosse una mini auto
         // In treno la camera sta dietro la carrozza, larga come dietro l'auto (walk: false)
-        _fov = Noise.Lerp(_fov, !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
+        _fov = Noise.Lerp(_fov, _garage != null ? SeatFov : !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
         // In treno, dall'alto, la camera si allontana (di più quanto più si va forte): si vede il convoglio intero
         float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(MathF.Abs(_trains.RideView.Speed) * 0.7f, 10f) : 0f;
         _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
         _camera.Extra = _trainZoom;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
-        if (!_onTrain)
+        if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
+        else if (!_onTrain)
         {
             _camera.Unfix();
             // Come in GTA la camera, se il mouse è fermo, torna piano alle spalle di chi corre in avanti o di lato; quando
@@ -964,8 +972,8 @@ public sealed partial class Game : IDisposable
         SetLamps();
         _lit.SetVector3("uCameraPos", _camera.Position);
         _lit.SetVector3("uFocus", ActivePos + new Vector3(0, _onFoot ? 0.35f : 0.45f, 0));
-        _lit.SetInt("uOnFoot", _onFoot ? 1 : 0);
-        _lit.SetInt("uCamInside", _cameraInside && !_onTrain ? 1 : 0);
+        _lit.SetInt("uOnFoot", _onFoot || _garage != null ? 1 : 0); // (nel garage le sue pareti restano solide, come le case a piedi)
+        _lit.SetInt("uCamInside", _cameraInside && !_onTrain && _garage == null ? 1 : 0);
 
         _farFog = null;
         SetFog(false);
@@ -986,18 +994,21 @@ public sealed partial class Game : IDisposable
     private void SetLamps()
     {
         float glow = Noise.Smooth(0.3f, 0.75f, 1f - _day.Daylight);
+        float natural = glow; // i lampioni in strada si accendono col buio
+        if (_garage != null) glow = MathF.Max(glow, 0.8f); // nel garage la luce del soffitto è sempre accesa
         _lampNear.Clear();
-        if (glow > 0.01f)
+        if (glow > 0.01f || _garage != null)
         {
             // Centro un po' avanti alla camera: lì c'è ciò che si vede
             Vector3 c = _camera.Target + _camera.Forward * 10f;
-            foreach (var zone in _world.Zones)
+            foreach (var zone in natural > 0.01f ? _world.Zones : [])
                 foreach (var p in zone.LampLights)
                 {
                     float d = Vector2.DistanceSquared(new(p.X, p.Z), new(c.X, c.Z));
                     if (d < 45f * 45f) _lampNear.Add((d, p));
                 }
             _lampNear.Sort((a, b) => a.D.CompareTo(b.D));
+            if (_garage != null) _lampNear.Insert(0, (0f, GarageLight())); // la plafoniera dell'officina, per prima
         }
         _lampGlow = glow;
         _lampArea = new Vector4(float.NaN);
@@ -1090,6 +1101,7 @@ public sealed partial class Game : IDisposable
         _clouds.Collect(_cloudItems, _camera.Target, _time);
 
         _player.Collect(_opaque);
+        if (_garage != null) CollectTurntable(_opaque);
         foreach (var car in _parked)
             if (Vector2.Distance(new Vector2(car.Position.X, car.Position.Z), camFlat) < ViewRange + 4f) car.Collect(_opaque);
         _kid.Collect(_kidAlpha < 0.99f ? _ghost : _opaque);
@@ -1285,10 +1297,11 @@ public sealed partial class Game : IDisposable
 
         SetFog(false);
 
-        if (_mapReveal > 0f) DrawBigMap(size);
+        if (_garage != null) DrawGarage(size); // nel garage il gestionale al posto di mappe e barra
+        else if (_mapReveal > 0f) DrawBigMap(size);
         Mark("scena: personaggio e mappa");
-        DrawCompass(size);
-        DrawCarHealth(size);
+        if (_garage == null) DrawCompass(size);
+        if (_garage == null) DrawCarHealth(size);
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
@@ -1686,7 +1699,7 @@ public sealed partial class Game : IDisposable
     private void UpdateMouseCapture()
     {
         // (nelle prove automatiche con gli screenshot il puntatore resta libero)
-        bool want = !_paused && !_farView && !_bigMap && _window.IsVisible && _debug.Shots.Count == 0;
+        bool want = !_paused && !_farView && !_bigMap && _garage == null && _window.IsVisible && _debug.Shots.Count == 0;
         if (want == _mouseCaptured) return;
         _mouseCaptured = want;
         _mouseSkip = true;

@@ -29,6 +29,7 @@ public sealed partial class Zone
             const float DW = GarageSite.DoorWidth, DH = GarageSite.DoorHeight, T = 0.2f;
             var foot = Footprint.Box(new Vector2(c.X, c.Z), new Vector2(W * 0.5f, D * 0.5f), g.Yaw);
             float baseY = Corners(foot).Min(p => HeightLocal(p.X, p.Y));
+            g.BaseY = baseY + 0.1f; // (il pavimento; serve alla schermata del garage)
 
             Matrix4x4 old = mb.Transform, oldGlow = glow.Transform;
             var frame = Matrix4x4.CreateRotationY(g.Yaw) * Matrix4x4.CreateTranslation(c.X, baseY, c.Z) * old;

@@ -17,11 +17,13 @@ public sealed class GarageSite
     public Vector2 Facing;
     /// <summary>Punto davanti all'ingresso, sul bordo della carreggiata: lì ci si ferma per entrare.</summary>
     public Vector2 Door;
+    /// <summary>Quota del pavimento dell'officina (la scrive il pezzo di territorio quando la costruisce).</summary>
+    public float BaseY = float.NaN;
 
-    public const float Width = 6.4f;   // lungo la strada
-    public const float Depth = 5.6f;   // in profondità
-    public const float Height = 3.0f;
-    public const float DoorWidth = 3.4f, DoorHeight = 2.3f;
+    public const float Width = 7.2f;   // lungo la strada
+    public const float Depth = 7.0f;   // in profondità (dentro ci sta la pedana con l'auto, e la si guarda da lontano)
+    public const float Height = 3.3f;
+    public const float DoorWidth = 3.8f, DoorHeight = 2.5f;
     /// <summary>Distanza entro cui, fermi davanti all'ingresso, si può entrare.</summary>
     public const float EnterReach = 4.5f;
 }

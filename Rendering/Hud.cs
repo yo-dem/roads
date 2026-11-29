@@ -173,7 +173,7 @@ public sealed class HudLayer(GL gl, uint vao, uint vbo, uint count) : IDisposabl
 /// Geometria 2D in costruzione: triangoli colorati in coordinate pixel (origine in alto a sinistra), più un piccolo
 /// font "a tratti". Non tocca la scheda grafica, quindi si può costruire su qualunque thread.
 /// </summary>
-public class HudGeometry
+public partial class HudGeometry
 {
     protected const int FloatsPerVertex = 6; // x, y, r, g, b, a
     protected readonly List<float> _vertices = new();
@@ -223,32 +223,5 @@ public class HudGeometry
     }
 
     private static Vector2 Polar(float r, float angle) => new(MathF.Cos(angle) * r, MathF.Sin(angle) * r);
-
-    // ------------------------------------------------------------------ testo a tratti
-
-    // Ogni lettera è una serie di spezzate in un quadrato 0..1 (y verso il basso)
-    private static readonly Dictionary<char, Vector2[][]> Glyphs = new()
-    {
-        ['N'] = [[new(0, 1), new(0, 0), new(1, 1), new(1, 0)]],
-        ['E'] = [[new(1, 0), new(0, 0), new(0, 1), new(1, 1)], [new(0, 0.5f), new(0.8f, 0.5f)]],
-        ['S'] = [[new(1, 0), new(0, 0), new(0, 0.5f), new(1, 0.5f), new(1, 1), new(0, 1)]],
-        ['O'] = [[new(0, 0), new(1, 0), new(1, 1), new(0, 1), new(0, 0)]],
-    };
-
-    /// <summary>Lettera centrata in <paramref name="center"/>, alta <paramref name="size"/> pixel.</summary>
-    public void Letter(char c, Vector2 center, float size, float stroke, Vector4 color)
-    {
-        if (!Glyphs.TryGetValue(c, out var strokes)) return;
-        float w = size * 0.72f;
-        Vector2 origin = center - new Vector2(w, size) * 0.5f;
-        foreach (var poly in strokes)
-            for (int i = 0; i + 1 < poly.Length; i++)
-            {
-                Vector2 a = origin + poly[i] * new Vector2(w, size), b = origin + poly[i + 1] * new Vector2(w, size);
-                // Allungo di mezzo tratto agli estremi: gli angoli restano pieni
-                Vector2 d = Vector2.Normalize(b - a) * (stroke * 0.5f);
-                Line(a - d, b + d, stroke, color);
-            }
-    }
 
 }
