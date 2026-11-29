@@ -28,15 +28,40 @@ public sealed partial class Zone
         AirWorkshop(mb, glow, new Vector2(-2f, -39f));
         StorageYard(mb, rng);
         FuelDepot(mb, new Vector2(58f, -30f));
-        FuelTruck(mb, new Vector2(52f, -12f), 0f);
-        BaggageTrain(mb, new Vector2(10f, -27f));
-        ApronDressing(mb);
+        PlaceModel(mb, glow, new Vector2(52f, -12f), 0f, new Vector2(2.2f, 0.62f), 1.6f, VehicleModels.FuelTanker);
+        // Il trattorino coi carrelli bagagli, in fila dietro (muso verso -X)
+        PlaceModel(mb, glow, new Vector2(10f, -27f), MathF.PI, new Vector2(0.6f, 0.36f), 1f, VehicleModels.BaggageTug);
+        for (int k = 0; k < 3; k++)
+        {
+            var cartRng = new Random(31 + k);
+            PlaceModel(mb, glow, new Vector2(11.25f + k * 1.15f, -27f), MathF.PI, new Vector2(0.48f, 0.32f), 0.7f, (m, g) => VehicleModels.BaggageCart(m, cartRng));
+        }
+        ApronDressing(mb, glow);
         ApronCones(mb);
         Floodlights(mb, glow);
         Landscaping(mb, rng);
         Gardens(mb, glow, rng);
         Radar(mb, new Vector2(Airport.MaxX - 18f, 54f));
         TerminalSign(mb, glow);
+        mb.Transform = glow.Transform = _apFrame;
+    }
+
+    /// <summary>
+    /// Un modello (+Z il muso) messo in <paramref name="at"/> col muso verso <paramref name="angle"/> (da +X dell'aeroporto),
+    /// sul piazzale: ostacolo (mezze misure lungo il muso e di lato, alto <paramref name="top"/>) e oggetto che sbiadisce
+    /// come una casa.
+    /// </summary>
+    private void PlaceModel(MeshBuilder mb, MeshBuilder glow, Vector2 at, float angle, Vector2 half, float top, Action<MeshBuilder, MeshBuilder> draw)
+    {
+        AirBox(at, half, angle, top);
+        if (!Mine(at)) return;
+        mb.Transform = glow.Transform = Matrix4x4.CreateRotationY(MathF.PI / 2f - angle) * Matrix4x4.CreateTranslation(at.X, ApronL, at.Y) * _apFrame;
+        mb.BeginObject();
+        glow.BeginObject();
+        draw(mb, glow);
+        float r = half.Length();
+        mb.EndObject(building: true);
+        glow.EndObject(new Vector3(-r, 0f, -r), new Vector3(r, top, r), building: true);
         mb.Transform = glow.Transform = _apFrame;
     }
 
@@ -363,80 +388,14 @@ public sealed partial class Zone
         mb.Transform = _apFrame;
     }
 
-    /// <summary>L'autocisterna del carburante parcheggiata: cabina, cisterna ellittica, sei ruote.</summary>
-    private void FuelTruck(MeshBuilder mb, Vector2 c, float turn)
-    {
-        AirBox(c, new Vector2(3.2f, 1.1f), turn, 2.2f);
-        if (!Mine(c)) return;
-        mb.Transform = Matrix4x4.CreateRotationY(-turn) * Matrix4x4.CreateTranslation(c.X, 0.03f, c.Y) * _apFrame;
-        mb.BeginObject();
-        var body = new Vector3(0.95f, 0.85f, 0.15f);
-        mb.AddBox(new Vector3(2.3f, 1.05f, 0), new Vector3(1.6f, 1.5f, 2f), body);                  // cabina
-        mb.AddBox(new Vector3(2.9f, 1.4f, 0), new Vector3(0.45f, 0.6f, 1.8f), Glass);
-        mb.AddBox(new Vector3(-0.6f, 0.55f, 0), new Vector3(5.6f, 0.3f, 1.8f), Dark);                // telaio
-        mb.AddBox(new Vector3(-0.7f, 1.4f, 0), new Vector3(4.6f, 1.4f, 2f), new Vector3(0.92f, 0.92f, 0.9f)); // cisterna
-        mb.AddBox(new Vector3(-0.7f, 1.4f, 0), new Vector3(4.62f, 0.25f, 2.02f), new Vector3(0.80f, 0.15f, 0.12f));
-        foreach (float x in new[] { 2.3f, -1.2f, -2.4f })
-            foreach (float s in new[] { -1f, 1f })
-            {
-                var keep = mb.Transform;
-                mb.Transform = Matrix4x4.CreateRotationX(MathF.PI / 2f) * Matrix4x4.CreateTranslation(x, 0.42f, s * 0.95f) * keep;
-                mb.AddPrism(new Vector3(0, -0.13f, 0), 0.42f, 0.42f, 0.26f, 10, TyreBlack);
-                mb.Transform = keep;
-            }
-        float tw = HudGeometry.TextWidth("CARBURANTE", 0.3f);
-        Text3D(mb, "CARBURANTE", new Vector3(-0.7f - tw * 0.5f, 1.68f, 1.02f), 0.3f, new Vector3(0.80f, 0.15f, 0.12f));
-        mb.EndObject(building: true);
-        mb.Transform = _apFrame;
-    }
 
-    /// <summary>Il trattorino dei bagagli coi carrelli agganciati, carichi di valigie colorate.</summary>
-    private void BaggageTrain(MeshBuilder mb, Vector2 c)
-    {
-        AirBox(c + new Vector2(4f, 0f), new Vector2(5f, 0.8f), 0f);
-        if (!Mine(c)) return;
-        var rng = new Random(7);
-        mb.Transform = Matrix4x4.CreateTranslation(c.X, 0.03f, c.Y) * _apFrame;
-        mb.BeginObject();
-        void Wheels(float x, float r)
-        {
-            foreach (float s in new[] { -1f, 1f })
-            {
-                var keep = mb.Transform;
-                mb.Transform = Matrix4x4.CreateRotationX(MathF.PI / 2f) * Matrix4x4.CreateTranslation(x, r, s * 0.6f) * keep;
-                mb.AddPrism(new Vector3(0, -0.07f, 0), r, r, 0.14f, 8, TyreBlack);
-                mb.Transform = keep;
-            }
-        }
-        // Trattorino (muso verso -X)
-        mb.AddBox(new Vector3(0, 0.45f, 0), new Vector3(1.6f, 0.5f, 1.1f), new Vector3(0.95f, 0.75f, 0.12f));
-        mb.AddBox(new Vector3(0.3f, 0.95f, 0), new Vector3(0.5f, 0.5f, 0.9f), Dark);
-        mb.AddBox(new Vector3(0.3f, 1.4f, 0), new Vector3(0.9f, 0.06f, 1f), new Vector3(0.95f, 0.75f, 0.12f)); // tettuccio
-        Wheels(-0.5f, 0.22f); Wheels(0.5f, 0.22f);
-        for (int k = 0; k < 3; k++)
-        {
-            float x = 2.3f + k * 2.4f;
-            mb.AddBox(new Vector3(x - 1.15f, 0.3f, 0), new Vector3(0.5f, 0.05f, 0.05f), Steel);         // timone
-            mb.AddBox(new Vector3(x, 0.4f, 0), new Vector3(1.9f, 0.08f, 1.2f), Steel);                    // pianale
-            foreach (float s in new[] { -1f, 1f })
-                mb.AddBox(new Vector3(x, 0.75f, s * 0.6f), new Vector3(1.9f, 0.7f, 0.03f), Steel * 0.9f);  // sponde
-            Wheels(x - 0.6f, 0.15f); Wheels(x + 0.6f, 0.15f);
-            for (int b = 0; b < 4; b++)                                                                       // valigie
-            {
-                var col = new Vector3(0.3f + rng.NextSingle() * 0.6f, 0.2f + rng.NextSingle() * 0.5f, 0.2f + rng.NextSingle() * 0.6f);
-                mb.AddBox(new Vector3(x - 0.6f + b * 0.4f, 0.65f, (rng.NextSingle() - 0.5f) * 0.4f), new Vector3(0.32f, 0.45f, 0.5f), col);
-            }
-        }
-        mb.EndObject(building: true);
-        mb.Transform = _apFrame;
-    }
 
     /// <summary>
     /// Il piazzale vissuto: per ogni posto degli aerei la piazzola segnata in giallo col numero, le zeppe sotto le ruote;
     /// le chiazze d'olio, una scala d'imbarco, un carrello attrezzi, un gruppo di avviamento, le sbarre gialle e nere
     /// sul bordo verso gli hangar.
     /// </summary>
-    private void ApronDressing(MeshBuilder mb)
+    private void ApronDressing(MeshBuilder mb, MeshBuilder glow)
     {
         var rng = new Random(91);
         float[] stands = [-56f, -44f, -30f, -16f, -2f, 14f, 26f];
@@ -481,44 +440,9 @@ public sealed partial class Zone
         }
         mb.Transform = _apFrame;
 
-        // Scala d'imbarco su ruote accanto al bimotore, se il posto 3 è occupato da uno; sennò al posto 4
-        var stair = new Vector2(-24f, -14f);
-        AirBox(stair, new Vector2(0.7f, 1.4f), 0f);
-        if (Mine(stair))
-        {
-            mb.Transform = Matrix4x4.CreateTranslation(stair.X, 0.03f, stair.Y) * _apFrame;
-            mb.AddBox(new Vector3(0, 0.3f, 0), new Vector3(1.2f, 0.2f, 2.6f), new Vector3(0.95f, 0.95f, 0.92f));
-            for (int k = 0; k < 6; k++)
-                mb.AddBox(new Vector3(0, 0.5f + k * 0.2f, -0.9f + k * 0.32f), new Vector3(1f, 0.05f, 0.3f), Steel);
-            foreach (float sx in new[] { -0.55f, 0.55f })
-            {
-                var keep = mb.Transform;
-                mb.Transform = Matrix4x4.CreateRotationX(-0.56f) * Matrix4x4.CreateTranslation(sx, 1.3f, 0f) * keep;
-                mb.AddBox(Vector3.Zero, new Vector3(0.06f, 0.06f, 2.6f), MarkYellow);
-                mb.Transform = keep;
-                foreach (float sz in new[] { -1f, 1f })
-                {
-                    var k2 = mb.Transform;
-                    mb.Transform = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(sx, 0.15f, sz) * k2;
-                    mb.AddPrism(new Vector3(0, -0.06f, 0), 0.15f, 0.15f, 0.12f, 8, TyreBlack);
-                    mb.Transform = k2;
-                }
-            }
-        }
-        // Gruppo di avviamento (carrello giallo col cavo) e carrello attrezzi
-        var gpu = new Vector2(-8f, -21f);
-        AirBox(gpu, new Vector2(0.9f, 0.6f), 0f);
-        if (Mine(gpu))
-        {
-            mb.Transform = Matrix4x4.CreateTranslation(gpu.X, 0.03f, gpu.Y) * _apFrame;
-            mb.AddBox(new Vector3(0, 0.65f, 0), new Vector3(1.6f, 0.9f, 1f), MarkYellow);
-            mb.AddBox(new Vector3(0, 0.65f, 0.51f), new Vector3(1.2f, 0.5f, 0.02f), Dark);
-            mb.AddBox(new Vector3(0.9f, 0.5f, 0), new Vector3(0.3f, 0.06f, 0.06f), Dark);
-            foreach (float sx in new[] { -0.6f, 0.6f })
-                foreach (float sz in new[] { -0.45f, 0.45f })
-                    mb.AddPrism(new Vector3(sx, 0f, sz), 0.15f, 0.15f, 0.2f, 8, TyreBlack);
-            Flat(mb, gpu + new Vector2(1.6f, 0.6f), 0.5f, 2.8f, 0.07f, ApronL + PaintL, Dark); // il cavo
-        }
+        // Scala d'imbarco su ruote accanto al bimotore, e il gruppo di avviamento col cavo
+        PlaceModel(mb, glow, new Vector2(-24f, -14f), MathF.PI / 2f, new Vector2(0.8f, 0.35f), 1.6f, (m, g) => VehicleModels.BoardingStairs(m));
+        PlaceModel(mb, glow, new Vector2(-8f, -21f), 0f, new Vector2(0.45f, 0.3f), 0.6f, VehicleModels.GroundPowerUnit);
         var cart = new Vector2(-38f, -22f);
         AirBox(cart, new Vector2(0.5f, 0.35f), 0f);
         if (Mine(cart))

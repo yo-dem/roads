@@ -277,26 +277,14 @@ public sealed partial class Zone
     private void AirTower(MeshBuilder mb, MeshBuilder glow)
     {
         Vector2 c = Airport.Tower;
-        const float Shaft = 8f;
-        AirBox(c, new Vector2(1.4f, 1.4f), 0f, Shaft + 3f);
+        AirBox(c, new Vector2(1.6f, 1.6f), 0f, 11f);
         if (!Mine(c)) return;
         mb.Transform = glow.Transform = Matrix4x4.CreateTranslation(c.X, 0f, c.Y) * _apFrame;
         mb.BeginObject();
         glow.BeginObject();
-        var wall = new Vector3(0.88f, 0.88f, 0.84f);
-        mb.AddPrism(Vector3.Zero, 1.5f, 1.2f, Shaft, 8, wall);
-        mb.AddPrism(new Vector3(0, Shaft, 0), 1.6f, 2.3f, 0.3f, 8, GarageBand);            // ballatoio
-        glow.AddPrism(new Vector3(0, Shaft + 0.3f, 0), 2.2f, 2.3f, 1.4f, 8, new Vector3(0.55f, 0.75f, 0.85f)); // vetri
-        for (int k = 0; k < 8; k++)                                                          // montanti
-        {
-            float a = k * MathF.Tau / 8f;
-            mb.AddBox(new Vector3(MathF.Cos(a) * 2.25f, Shaft + 1f, MathF.Sin(a) * 2.25f), new Vector3(0.1f, 1.4f, 0.1f), Dark);
-        }
-        mb.AddPrism(new Vector3(0, Shaft + 1.7f, 0), 2.5f, 1.2f, 0.5f, 8, GarageBand);      // tetto
-        mb.AddPrism(new Vector3(0, Shaft + 2.2f, 0), 0.05f, 0.03f, 1.6f, 6, Pole);           // antenna
-        glow.AddBox(new Vector3(0, Shaft + 3.85f, 0), new Vector3(0.18f, 0.18f, 0.18f), new Vector3(1f, 0.15f, 0.1f)); // faro
+        VehicleModels.ControlTower(mb, glow, GarageBand);
         mb.EndObject(building: true);
-        glow.EndObject(new Vector3(-2.5f, 0f, -2.5f), new Vector3(2.5f, Shaft + 4f, 2.5f), building: true);
+        glow.EndObject(new Vector3(-2.6f, 0f, -2.6f), new Vector3(2.6f, 12.5f, 2.6f), building: true);
         mb.Transform = glow.Transform = _apFrame;
     }
 
