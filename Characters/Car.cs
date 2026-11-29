@@ -363,6 +363,7 @@ public sealed class Car : IDisposable
     // ------------------------------------------------------------------ salto dal ponticello
 
     private const float JumpSpeed = 7f;    // u/s: passando il colmo di un ponte più forte di così si stacca da terra
+    private const float JumpLead = 0.1f;   // ci si stacca quando al colmo manca questa quota della lunghezza del ponte
     private const float JumpLift = 0.55f;  // spinta verso l'alto per ogni u/s oltre JumpSpeed
     private const float Gravity = 14f;     // un po' più della vera: salto breve e deciso, da gioco
     private bool _airborne;
@@ -374,8 +375,8 @@ public sealed class Car : IDisposable
     public bool Airborne => _airborne;
 
     /// <summary>
-    /// Quota dell'auto: di solito segue il terreno (morbida). Passando il colmo di un ponticello in velocità si stacca
-    /// da terra con una spinta verso l'alto che cresce con la velocità, vola, e riatterra con un tonfo (polvere, un
+    /// Quota dell'auto: di solito segue il terreno (morbida). Arrivando al colmo di un ponticello in velocità si stacca
+    /// da terra poco prima del punto più alto, con una spinta verso l'alto che cresce con la velocità, vola, e riatterra con un tonfo (polvere, un
     /// rimbalzino se cade forte, e un po' di danno se cade da alto).
     /// </summary>
     private void UpdateHeight(float dt, WorldMap world, Particles fx)
@@ -384,9 +385,14 @@ public sealed class Car : IDisposable
         var bridge = world.BridgeUnder(Position);
         if (!_airborne && bridge != null && bridge == _onBridge)
         {
+            // Lo stacco avviene poco prima del colmo (mentre la rampa sale ancora), in qualunque verso si attraversi:
+            // quando la distanza dal colmo, davanti, scende sotto JumpLead
             float along = bridge.Along(Position);
             float pace = MathF.Abs(_speed);
-            if (pace > JumpSpeed && MathF.Sign(along) != MathF.Sign(_bridgeAlong) && _bridgeAlong != 0f)
+            float travel = MathF.Sign(along - _bridgeAlong);
+            float lead = MathF.Max(0.5f, bridge.Span * JumpLead);
+            float aheadNow = -along * travel, aheadBefore = -_bridgeAlong * travel; // distanza dal colmo davanti a sé
+            if (pace > JumpSpeed && travel != 0f && aheadBefore > lead && aheadNow <= lead && aheadNow > -lead)
             {
                 _airborne = true;
                 _vy = 1.2f + (pace - JumpSpeed) * JumpLift;
