@@ -89,9 +89,6 @@ public sealed partial class Zone
         Windsock(mb, new Vector2(Airport.MaxX - 14f, (Airport.Runways[0].Center.Y + Airport.Runways[1].Center.Y) * 0.5f));
         AirFence(mb);
 
-        // --- Gli aerei
-        foreach (var p in ap.Planes) Plane(mb, glow, p);
-
         // --- Tutto il resto: officina, depositi, carburante, luci, segnaletica, verde
         AirportDetails(mb, glow);
 
@@ -103,7 +100,35 @@ public sealed partial class Zone
     // Quote dei livelli a terra (sopra il terreno spianato): ben distanziate, così due superfici non si contendono mai
     // lo stesso piano (sfarfallio). Le strisce dipinte stanno un livello sopra la superficie su cui sono.
     private const float GrassL = 0.008f, ParkL = 0.02f, ApronL = 0.032f, LaneL = 0.044f, TaxiL = 0.056f,
-                        RunwayL = 0.068f, CrossL = 0.092f, PaintL = 0.012f;
+                        RunwayL = 0.068f, CrossL = 0.092f, PaintL = 0.012f, HangarFloorL = ApronL + PaintL * 0.5f;
+
+    private static float ServiceGround(Vector2 at) =>
+        Airport.Hangars.Any(h => MathF.Abs(at.X - h.Center.X) < h.Half.X
+            && MathF.Abs(at.Y - h.Center.Y) < h.Half.Y) ? HangarFloorL :
+        at.X >= Airport.Apron.Min.X && at.X <= Airport.Apron.Max.X
+            && at.Y >= Airport.Apron.Min.Y && at.Y <= Airport.Apron.Max.Y ? ApronL : 0f;
+
+    internal static float AirportSurface(Vector2 at)
+    {
+        for (int i = Airport.Runways.Length - 1; i >= 0; i--)
+        {
+            var (center, angle, length, width) = Airport.Runways[i];
+            Vector2 d = at - center, along = new(MathF.Cos(angle), MathF.Sin(angle));
+            if (MathF.Abs(Vector2.Dot(d, along)) <= length * 0.5f
+                && MathF.Abs(Vector2.Dot(d, new Vector2(-along.Y, along.X))) <= width * 0.5f)
+                return angle == 0f ? RunwayL : CrossL;
+        }
+        if (at.X >= Airport.TaxiFrom - Airport.TaxiHalf && at.X <= Airport.TaxiTo + Airport.TaxiHalf
+            && MathF.Abs(at.Y - Airport.TaxiZ) <= Airport.TaxiHalf) return TaxiL;
+        if (at.Y >= Airport.TaxiZ && at.Y <= Airport.Runways[0].Center.Y - Airport.Runways[0].Width * 0.5f
+            && Airport.TaxiLinks.Any(x => MathF.Abs(at.X - x) <= Airport.TaxiHalf)) return TaxiL;
+        foreach (var (min, max) in Airport.Lanes)
+            if (at.X >= min.X && at.X <= max.X && at.Y >= min.Y && at.Y <= max.Y) return LaneL;
+        float service = ServiceGround(at);
+        if (service > 0f) return service;
+        var (lo, hi) = Airport.Parking;
+        return at.X >= lo.X && at.X <= hi.X && at.Y >= lo.Y && at.Y <= hi.Y ? ParkL : 0f;
+    }
 
     /// <summary>
     /// Una superficie piatta (rettangolo di centro <paramref name="c"/>, direzione <paramref name="angle"/> da +X,
@@ -178,27 +203,36 @@ public sealed partial class Zone
         // Ostacoli: i muri (fondo e fianchi); dentro si entra. Alti quanto il tetto: la camera non li attraversa
         AirBox(c + new Vector2(0f, -h.Y + T * 0.5f), new Vector2(h.X, T * 0.5f), 0f, H);
         foreach (float sx in new[] { -1f, 1f })
+        {
             AirBox(c + new Vector2(sx * (h.X - T * 0.5f), 0f), new Vector2(T * 0.5f, h.Y), 0f, H);
+            AirBox(c + new Vector2(sx * (h.X - 1.15f), h.Y + 0.18f), new Vector2(1.05f, 0.07f), 0f, H * 0.55f);
+            AirBox(c + new Vector2(sx * (h.X - 1.30f), 1.0f), new Vector2(0.68f, 1.18f), 0f);
+        }
+        AirBox(c + new Vector2(-2f, -h.Y + 0.7f), new Vector2(1.6f, 0.4f), 0f);
+        AirBox(c + new Vector2(0.6f, -h.Y + 0.75f), new Vector2(0.5f, 0.3f), 0f);
+        AirBox(c + new Vector2(1.9f, -h.Y + 2.1f), new Vector2(0.45f, 0.3f), 0f);
+        AirBox(c + new Vector2(h.X - 0.6f, -h.Y + 1.95f), new Vector2(0.34f, 1.08f), 0f);
+        AirBox(c + new Vector2(-h.X + 0.9f, -h.Y + 1.3f), new Vector2(0.63f, 0.62f), 0f);
         // Pavimento in resina, cornice gialla e linea di guida verso l'apertura
-        Flat(mb, c, 0f, h.X * 2f - 0.5f, h.Y * 2f - 0.5f, ApronL + PaintL * 0.5f, new Vector3(0.50f, 0.56f, 0.53f), 0.05f);
+        Flat(mb, c, 0f, h.X * 2f, h.Y * 2f, HangarFloorL, new Vector3(0.50f, 0.56f, 0.53f), 0.05f);
         foreach (float s in new[] { -1f, 1f })
         {
-            Flat(mb, c + new Vector2(s * (h.X - 0.9f), 0f), MathF.PI / 2f, h.Y * 2f - 1.4f, 0.14f, ApronL + PaintL, MarkYellow);
+            Flat(mb, c + new Vector2(s * (h.X - 0.9f), 0f), MathF.PI / 2f, h.Y * 2f - 1.94f, 0.14f, ApronL + PaintL, MarkYellow);
             Flat(mb, c + new Vector2(0f, s * (h.Y - 0.9f)), 0f, h.X * 2f - 1.8f, 0.14f, ApronL + PaintL, MarkYellow);
         }
         Flat(mb, c + new Vector2(0f, 2f), MathF.PI / 2f, h.Y * 2f - 4f, 0.16f, ApronL + PaintL, MarkWhite);
         if (!Mine(c)) return;
         mb.Transform = glow.Transform = Matrix4x4.CreateTranslation(c.X, 0f, c.Y) * _apFrame;
-        mb.BeginObject();
-        glow.BeginObject();
         float wall = H * 0.55f, band = 1.2f;
 
         // Muri: zoccolo colorato, sopra crema; costole verticali all'esterno (fianchi e fondo)
         void WallPanel(Vector3 center, Vector3 size)
         {
+            mb.BeginObject();
             mb.AddBox(center with { Y = band * 0.5f }, size with { Y = band }, accent);
             mb.AddBox(center with { Y = band + (wall - band) * 0.5f }, size with { Y = wall - band }, HangarCream);
             mb.AddBox(center with { Y = wall - 0.06f }, (size with { Y = 0.12f }) + new Vector3(0.04f, 0f, 0.04f), accent * 0.85f); // gronda
+            mb.EndObject(building: true);
         }
         WallPanel(new Vector3(0, 0, -h.Y + T * 0.5f), new Vector3(h.X * 2f, 0, T));
         foreach (float sx in new[] { -1f, 1f })
@@ -217,6 +251,8 @@ public sealed partial class Zone
             }
 
         // Tetto ad arco: spicchi zincati, due lucernari, centine scure
+        mb.BeginObject();
+        glow.BeginObject();
         const int Seg = 10;
         Vector3 P(float a, float z, float lift = 0f) => new((h.X + lift) * MathF.Cos(a), wall + (H - wall + lift) * MathF.Sin(a), z);
         for (int k = 0; k < Seg; k++)
@@ -242,14 +278,16 @@ public sealed partial class Zone
         }
         // Il numero dell'hangar, grande e bianco, sulla lunetta; la fascia gialla e nera sopra l'apertura
         string num = (index + 1).ToString();
-        float tw = HudGeometry.TextWidth(num, 1.5f);
-        Text3D(mb, num, new Vector3(-tw * 0.5f, H - 0.55f, h.Y + 0.03f), 1.5f, MarkWhite);
+        AirportDigits(mb, num, new Vector3(0f, H - 1.27f, h.Y + 0.075f), 1.3f, MarkWhite);
         for (int k = 0; k < 12; k++)
             mb.AddBox(new Vector3(-h.X + (k + 0.5f) * h.X * 2f / 12f, wall + 0.12f, h.Y + 0.06f), new Vector3(h.X * 2f / 12f, 0.22f, 0.08f),
                       k % 2 == 0 ? MarkYellow : Dark);
+        mb.EndObject(building: true);
+        glow.EndObject(building: true);
         // Porte scorrevoli aperte, accostate ai fianchi: a riquadri, con gli oblò
         foreach (float sx in new[] { -1f, 1f })
         {
+            mb.BeginObject();
             float dx = sx * (h.X - 1.15f), dz = h.Y + 0.18f;
             mb.AddBox(new Vector3(dx, wall * 0.5f, dz), new Vector3(2.1f, wall, 0.1f), accent * 0.9f);
             for (float y = 0.6f; y < wall; y += 0.75f)
@@ -258,6 +296,7 @@ public sealed partial class Zone
             foreach (float ox in new[] { -0.5f, 0.5f })
                 mb.AddBox(new Vector3(dx + ox, wall * 0.72f, dz + 0.075f), new Vector3(0.35f, 0.3f, 0.02f), Glass);
             mb.AddBox(new Vector3(dx, 0.04f, dz), new Vector3(2.2f, 0.06f, 0.2f), Dark); // binario
+            mb.EndObject(building: true);
         }
         // Lampade appese: cavo, piatto smaltato, luce
         foreach (float z in new[] { -h.Y * 0.5f, 0f, h.Y * 0.5f })
@@ -265,10 +304,10 @@ public sealed partial class Zone
             mb.AddBox(new Vector3(0, H - 0.6f, z), new Vector3(0.03f, 1.2f, 0.03f), Dark);
             mb.AddPrism(new Vector3(0, H - 1.45f, z), 0.45f, 0.08f, 0.25f, 12, new Vector3(0.20f, 0.30f, 0.26f));
             glow.AddPrism(new Vector3(0, H - 1.5f, z), 0.25f, 0.25f, 0.05f, 10, new Vector3(1f, 0.96f, 0.85f));
+            var w = _ap!.World(c + new Vector2(0f, z));
+            LampLights.Add(new Vector3(w.X, _ap.BaseY + H - 1.5f, w.Y));
         }
-        HangarInterior(mb, h, (int)(c.X * 10f));
-        mb.EndObject(building: true);
-        glow.EndObject(new Vector3(-h.X, 0f, -h.Y), new Vector3(h.X, H, h.Y), building: true);
+        HangarInterior(mb, glow, h, index, accent);
         mb.Transform = glow.Transform = _apFrame;
     }
 
@@ -361,7 +400,7 @@ public sealed partial class Zone
     // ------------------------------------------------------------------ aerei
 
     /// <summary>Livree: fusoliera chiara, fascia e dettagli in due colori che stanno bene insieme.</summary>
-    private static readonly PlaneModel.Livery[] Liveries =
+    internal static readonly PlaneModel.Livery[] AircraftLiveries =
     [
         new(new(0.95f, 0.95f, 0.93f), new(0.78f, 0.14f, 0.12f), new(0.16f, 0.18f, 0.24f)),
         new(new(0.95f, 0.95f, 0.93f), new(0.12f, 0.30f, 0.66f), new(0.92f, 0.70f, 0.14f)),
@@ -370,33 +409,4 @@ public sealed partial class Zone
         new(new(0.88f, 0.90f, 0.94f), new(0.40f, 0.20f, 0.52f), new(0.80f, 0.80f, 0.84f)),
         new(new(0.80f, 0.12f, 0.12f), new(0.95f, 0.95f, 0.93f), new(0.18f, 0.18f, 0.22f)),
     ];
-
-    /// <summary>
-    /// Un aereo a elica fermo (vedi <see cref="PlaneModel"/>): monomotore ad ala alta o bimotore ad ala bassa, con la sua
-    /// livrea e le eliche ferme in una posizione a caso. Locale: +Z il muso. Fusoliera e gondole sono ostacoli.
-    /// </summary>
-    private void Plane(MeshBuilder mb, MeshBuilder glow, Airport.PlaneSpot spot)
-    {
-        var rng = new Random(spot.Seed);
-        var livery = Liveries[rng.Next(Liveries.Length)];
-        // Muso verso spot.Angle (da +X locale dell'aeroporto): il +Z del modello va lì; il +X del modello va a (fwd.Y, -fwd.X)
-        float yaw = MathF.PI / 2f - spot.Angle;
-        Vector2 fwd = new(MathF.Cos(spot.Angle), MathF.Sin(spot.Angle)), right = new(fwd.Y, -fwd.X);
-        if (spot.Twin)
-        {
-            AirBox(spot.At, new Vector2(3f, 0.5f), spot.Angle, 2.4f);
-            foreach (float s in new[] { -1.55f, 1.55f }) AirBox(spot.At + right * s + fwd * 0.6f, new Vector2(1.2f, 0.3f), spot.Angle, 1.1f);
-        }
-        else AirBox(spot.At, new Vector2(2.2f, 0.42f), spot.Angle, 2f);
-        if (!Mine(spot.At)) return;
-        mb.Transform = glow.Transform = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(spot.At.X, ApronL, spot.At.Y) * _apFrame;
-        mb.BeginObject();
-        glow.BeginObject();
-        float phase = rng.NextSingle() * MathF.PI;
-        if (spot.Twin) PlaneModel.LowWingTwin(mb, glow, livery, phase);
-        else PlaneModel.HighWing(mb, glow, livery, phase);
-        mb.EndObject(building: true);
-        glow.EndObject(new Vector3(-3.8f, 0f, -3.1f), new Vector3(3.8f, 2.6f, 3.1f), building: true);
-        mb.Transform = glow.Transform = _apFrame;
-    }
 }

@@ -52,6 +52,16 @@ public sealed class LandmarkSite
 
     public Vector3 Position => new(Pos.X, BaseY, Pos.Y);
 
+    internal float Top => BaseY + (Kind switch
+    {
+        LandmarkKind.Lighthouse => 13.6f,
+        LandmarkKind.Windmill => 11.1f,
+        LandmarkKind.Castle => 12.1f,
+        LandmarkKind.WaterTower => 12.3f,
+        LandmarkKind.Antenna => 25.7f,
+        _ => 15.7f,
+    });
+
     private static float RadiusOf(LandmarkKind kind) => kind switch
     {
         LandmarkKind.Lighthouse => 5f,

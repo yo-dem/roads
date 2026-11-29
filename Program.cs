@@ -47,10 +47,13 @@ public static class Program
     ///   --macchinista             salito in treno si va al posto del macchinista e si guida (con --wasd: W accelera, S frena)
     ///   --vita v                  vita di partenza dell'auto, da 0 (da riparare) a 1 (nuova)
     ///   --segni n                 n graffi e ammaccature a caso sulla carrozzeria alla partenza
-    ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
+    ///   --ponte [velocità]        test del salto: partenza 40 unità prima del ponte, oppure in corsa vicino all'imbocco (u/s)
     ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
     ///   --aeroporto               l'auto parte davanti al cancello dell'aeroporto, col muso verso dentro
+    ///   --guarda x,z[,altezza]    con --aeroporto-punto e --far: inquadra quel punto dell'aeroporto, a quota relativa al suolo
     ///   --aeroporto-punto x,z     l'auto parte in quel punto dell'aeroporto (x lungo le piste, z verso le piste; il cancello è a 23,-69)
+    ///   --aeroporto-piede x,z     il personaggio parte a piedi in quel punto dell'aeroporto
+    ///   --volo-test               il personaggio parte accanto a un aereo all'inizio della pista
     ///   --cartello                l'auto parte davanti al palo dei cartelli più vicino, rivolta verso di lui
     ///   --siedi                   appena a piedi il personaggio si siede sulla seduta più vicina (con --enter)
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
@@ -170,6 +173,13 @@ public static class Program
                     break;
                 case "--ponte":
                     d.AimBridge = true;
+                    if (i + 1 < args.Length && float.TryParse(args[i + 1], NumberStyles.Float, inv, out float bridgeSpeed))
+                    {
+                        if (!float.IsFinite(bridgeSpeed) || bridgeSpeed <= 0f)
+                            throw new ArgumentException("--ponte richiede una velocità positiva e finita");
+                        d.BridgeSpeed = bridgeSpeed;
+                        i++;
+                    }
                     break;
                 case "--garage":
                     d.AtGarage = true;
@@ -186,14 +196,33 @@ public static class Program
                 case "--aeroporto":
                     d.AtAirport = true;
                     break;
+                case "--volo-test":
+                    d.AircraftTest = true;
+                    break;
                 case "--cartello":
                     d.AtSign = true;
                     break;
+                case "--aeroporto-piede" when i + 1 < args.Length:
                 case "--aeroporto-punto" when i + 1 < args.Length:
                 {
+                    d.AirportOnFoot = args[i] == "--aeroporto-piede";
                     var xz = args[++i].Split(',').Select(v => float.Parse(v, CultureInfo.InvariantCulture)).ToArray();
                     d.AtAirport = true;
                     d.AirportSpot = new Vector2(xz[0], xz[1]);
+                    break;
+                }
+                case "--guarda" when i + 1 < args.Length:
+                {
+                    var coordinates = args[++i].Split(',');
+                    float height = 0f;
+                    if (coordinates.Length is < 2 or > 3
+                        || !float.TryParse(coordinates[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                        || !float.TryParse(coordinates[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float z)
+                        || (coordinates.Length == 3
+                            && !float.TryParse(coordinates[2], NumberStyles.Float, CultureInfo.InvariantCulture, out height))
+                        || !float.IsFinite(x) || !float.IsFinite(z) || !float.IsFinite(height))
+                        throw new ArgumentException("--guarda richiede coordinate finite nel formato x,z[,altezza]");
+                    d.LookAt = new Vector3(x, height, z);
                     break;
                 }
                 case "--siedi":

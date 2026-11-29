@@ -143,6 +143,8 @@ public sealed class WorldMap : IDisposable
         return discovered;
     }
 
+    internal Func<Vector3, float, bool>? AircraftObstacle { get; set; }
+
     /// <summary>
     /// Un cerchio di raggio <paramref name="radius"/> può stare nel punto? Terreno asciutto (o ponte) e
     /// nessun ostacolo: vicino al bordo di un pezzo si guardano anche gli ostacoli dei pezzi accanto.
@@ -152,6 +154,7 @@ public sealed class WorldMap : IDisposable
         var zone = ZoneAt(p);
         if (zone == null || !zone.IsGround(p)) return false;
         if (zone.HitsObstacle(p, radius)) return false;
+        if (AircraftObstacle?.Invoke(p, radius) == true) return false;
         if (Trains.Current?.Blocks(new Vector2(p.X, p.Z), radius) == true) return false; // treno, sbarre abbassate
         if (Railway.Current.BlocksStructure(new Vector2(p.X, p.Z), radius)) return false; // rampe e piloni della sopraelevata
         if (Characters.Traffic.Current?.Blocks(new Vector2(p.X, p.Z), radius) == true) return false; // auto del traffico
@@ -184,7 +187,7 @@ public sealed class WorldMap : IDisposable
         foreach (var zone in _zones.Values)
             if (CellDistance(zone.X, zone.Z, p) < margin + reach && zone.InsideBuilding(p, margin)) return true;
         foreach (var l in GameMap.Current.Landmarks)
-            if (l.Hits(new Vector2(p.X, p.Z), margin)) return true;
+            if (p.Y <= l.Top + margin && l.Hits(new Vector2(p.X, p.Z), margin)) return true;
         return false;
     }
 

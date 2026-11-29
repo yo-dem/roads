@@ -63,7 +63,7 @@ public sealed class IsoCamera
     }
     public float EffectiveDistance => _eye is { } eye
         ? Vector3.Distance(eye, Target)
-        : Noise.Lerp(Distance + Extra, Noise.Lerp(ChaseDistance, WalkDistance, Walk), Chase)
+        : Noise.Lerp(Distance + Extra, Noise.Lerp(ChaseDistance + ChaseExtra, WalkDistance, Walk), Chase)
           * (1f - LookUpCloser * Noise.Smooth(0f, -MinWalkPitch, LookUp));
 
     // Visuale fissa (dentro il vagone): occhio e punto guardato li decide il gioco, fotogramma per fotogramma
@@ -112,6 +112,7 @@ public sealed class IsoCamera
     {
         get
         {
+            if (_eye == null && ClipLookAt is { } clippedLook) return clippedLook;
             float up = LookUp;
             if (_eye != null || up <= 0f) return Target;
             var p = Position;
@@ -125,6 +126,7 @@ public sealed class IsoCamera
     /// visuale è libera.
     /// </summary>
     public Vector3? ClipPoint;
+    public Vector3? ClipLookAt;
 
     /// <summary>Direzioni sul piano orizzontale, usate per il movimento relativo alla camera.</summary>
     public Vector3 Forward
@@ -165,6 +167,7 @@ public sealed class IsoCamera
     /// <param name="follow">A piedi: quanto la camera torna alle spalle del personaggio (0 = resta dov'è, 1 = piano ma deciso).</param>
     public void Update(float dt, Vector3 target, bool chase, float heading, bool walk = false, float follow = 0f)
     {
+        ClipLookAt = null;
         Walk = Noise.Lerp(Walk, walk ? 1f : 0f, Noise.Damp(3f, dt));
         // Entrando nell'inseguimento si parte dall'angolo attuale, così non ci sono scatti
         if (Chase <= 0.001f) _chaseYaw = Yaw;
@@ -193,6 +196,7 @@ public sealed class IsoCamera
     /// guarda da più lontano). La decide il gioco, la camera ci arriva morbida.
     /// </summary>
     public float Extra;
+    public float ChaseExtra;
 
     /// <summary>
     /// Vista dall'alto: gira piano la camera alle spalle di <paramref name="heading"/> (il treno in curva lungo

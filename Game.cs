@@ -55,9 +55,13 @@ public sealed class DebugOptions
     public Roads.Characters.BodyStyle? BodyStyle; // il traffico ha solo questa carrozzeria (test)
     public bool AimPole;           // l'auto parte puntata contro il palo abbattibile più vicino (test)
     public bool AimBridge;         // l'auto parte davanti al ponte più vicino, puntata ad attraversarlo (test del salto)
+    public float? BridgeSpeed;     // velocità di partenza all'imbocco del ponte (test del salto)
     public bool AtGarage;          // l'auto parte ferma davanti all'officina più vicina (test del garage)
     public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
+    public bool AirportOnFoot;      // parte a piedi nel punto scelto (test)
+    public bool AircraftTest;      // parte accanto a un aereo sulla pista (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
+    public Vector3? LookAt;        // con --far, punto locale dell'aeroporto e altezza dal suolo (test)
     public bool AtSign;            // l'auto parte davanti al palo dei cartelli più vicino (test)
     public bool SitTest;           // appena a piedi ci si siede sulla seduta più vicina (test)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
@@ -120,9 +124,9 @@ public sealed partial class Game : IDisposable
     private bool _onFoot;
 
     // Chi si sta comandando in questo momento: l'auto o il personaggino a piedi
-    private Vector3 ActivePos => _onFoot ? _kid.Position : _player.Position;
+    private Vector3 ActivePos => _pilotedAircraft?.Position ?? (_onFoot ? _kid.Position : _player.Position);
     private float ActiveYaw => _onFoot ? _kid.Yaw : _player.Yaw;
-    private Vector3 ActiveVelocity => _onFoot ? _kid.Velocity : _player.Velocity;
+    private Vector3 ActiveVelocity => _pilotedAircraft?.Velocity ?? (_onFoot ? _kid.Velocity : _player.Velocity);
     private Particles _particles = null!;
     private Trains? _trains;
     private Traffic? _traffic;   // le auto guidate dal gioco
@@ -132,6 +136,8 @@ public sealed partial class Game : IDisposable
     private EngineSound? _engine;
     private bool _paused;
     private readonly IsoCamera _camera = new();
+    private Vector3? _airportCameraTarget;
+    private Bridge? _bridgeJumpTest;
 
     private readonly List<DrawItem> _opaque = new();
     private readonly List<DrawItem> _water = new();
@@ -310,7 +316,7 @@ public sealed partial class Game : IDisposable
         // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
         if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
         if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
-        if (key == Key.F && !_onFoot) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
+        if (key == Key.F && !_onFoot && _pilotedAircraft == null) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
         else if (key == Key.F && _onTrain && _trains != null) _trains.Headlights = !_trains.Headlights; // in treno: i fari del treno
         if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
         if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
@@ -346,6 +352,7 @@ public sealed partial class Game : IDisposable
     {
         var (start, startYaw) = StartOnRoad(startCell);
         _world = new WorldMap(_gl, start);
+        SpawnAircraft();
         if (_debug.PreSpawn > 0) _world.PreSpawn(_debug.PreSpawn);
         _trains = new Trains(_gl, Railway.Current);
         _traffic = new Traffic(_gl) { OnlyStyle = _debug.BodyStyle, LogHits = _debug.RamTraffic || _debug.TrainHitTraffic, TrackOverlap = _debug.Shots.Count > 0,
@@ -379,6 +386,7 @@ public sealed partial class Game : IDisposable
         _mapRoads = null;
 
         _world.Dispose();
+        DisposeAircraft();
         _trains?.Dispose();
         _traffic?.Dispose();
         _peds?.Dispose();
@@ -413,7 +421,8 @@ public sealed partial class Game : IDisposable
 
     // Lontano abbastanza da vedere i punti di riferimento all'altro capo dell'isola; vicino abbastanza per i vagoni
     private Matrix4x4 Projection(float aspect) =>
-        Matrix4x4.CreatePerspectiveFieldOfView(_fov, aspect, _onTrain && !_farView ? 0.08f : 0.3f, 1200f);
+        Matrix4x4.CreatePerspectiveFieldOfView(_fov, aspect,
+            !_farView && (_onTrain || (_onFoot && _camera.ClipPoint.HasValue)) ? 0.08f : 0.3f, 1200f);
 
     // ------------------------------------------------------------------ profilo (--profilo)
     private readonly System.Diagnostics.Stopwatch _prof = new();
@@ -510,6 +519,12 @@ public sealed partial class Game : IDisposable
         float moveY = (K(Key.W, Key.Up) ? 1f : 0f) - (K(Key.S, Key.Down) ? 1f : 0f);
         // Controller (si somma alla tastiera): vedi Game.Gamepad.cs
         var pad = ReadPad();
+        float planeArrows = (_keyboard.IsKeyPressed(Key.Down) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.Up) ? 1f : 0f);
+        float planeWasd = (_keyboard.IsKeyPressed(Key.W) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.S) ? 1f : 0f);
+        float planeTriggers = pad.Gas - pad.Brake;
+        float taxiThrottle = Math.Clamp(planeArrows + planeWasd + planeTriggers, -1f, 1f);
+        float flightThrottle = Math.Clamp((sprint ? 0f : planeArrows) + planeTriggers, -1f, 1f);
+        float flightPitch = Math.Clamp(planeWasd + (sprint ? planeArrows : 0f) + pad.MoveY, -1f, 1f);
         steerIn = Math.Clamp(steerIn + pad.SteerX, -1f, 1f);
         throttleIn = Math.Clamp(throttleIn + pad.Gas - pad.Brake, -1f, 1f);
         slow |= pad.Slow && _onFoot; // (in auto la levetta poco inclinata sterza piano, non rallenta)
@@ -525,7 +540,7 @@ public sealed partial class Game : IDisposable
             if (_time >= _debug.Keys[i].At) { var key = _debug.Keys[i].Key; _debug.Keys.RemoveAt(i); HandleKey(key); }
         if (_debug.Moves.Count > 0 && _time > 0.5f)
             foreach (var (move, until) in _debug.Moves)
-                if (_time < until) { (moveX, moveY) = (move.X, move.Y); break; }
+                if (_time < until) { (moveX, moveY, flightPitch) = (move.X, move.Y, move.Y); break; }
         UpdateMouseCapture();
         if (_debug.MouseSteer.Count > 0 && _time > 0.5f)
             foreach (var (px, until) in _debug.MouseSteer)
@@ -539,8 +554,13 @@ public sealed partial class Game : IDisposable
             input = walk;
         if (_time > 0.5f)
             foreach (var (drive, until) in _debug.Drives)
-                if (_time < until) { (steerIn, throttleIn) = (drive.X, drive.Y); break; }
-        if (_time < _debug.PilotUntil && !_onFoot) steerIn = PilotSteer(); // test: si resta in corsia come un giocatore
+                if (_time < until) { (steerIn, throttleIn, taxiThrottle, flightThrottle) = (drive.X, drive.Y, drive.Y, drive.Y); break; }
+        if (_time < _debug.PilotUntil && !_onFoot && _pilotedAircraft == null) steerIn = PilotSteer(); // test: si resta in corsia come un giocatore
+        if (_debug.AircraftTest && _time > 0.3f)
+        {
+            _debug.AircraftTest = false;
+            StartAircraftTest();
+        }
         if (_debug.Slow) slow = true;
         while (_toggleIndex < _debug.Toggles.Count && _time >= _debug.Toggles[_toggleIndex])
         {
@@ -572,8 +592,32 @@ public sealed partial class Game : IDisposable
                 var g = ap.World(_debug.AirportSpot ?? new Vector2(Airport.GateX, Airport.MinZ - 5f));
                 var inward = ap.World(Airport.GateX, Airport.MinZ + 5f) - g;
                 var at = new Vector3(g.X, 0f, g.Y);
-                _player.Place(at with { Y = _world.GroundHeight(at) }, MathF.Atan2(inward.X, inward.Y));
-                Console.WriteLine($"Test: auto al cancello di {ap.Name}");
+                at.Y = _world.GroundHeight(at);
+                float yaw = MathF.Atan2(inward.X, inward.Y);
+                if (_debug.AirportOnFoot)
+                {
+                    _kid.Appear(at, yaw);
+                    _footYaw = yaw;
+                    _onFoot = true;
+                    _player.EngineOn = false;
+                    _camera.Snap(at, chase: !_farView, yaw);
+                    Console.WriteLine($"Test: a piedi a {ap.Name}");
+                }
+                else
+                {
+                    _player.Place(at, yaw);
+                    Console.WriteLine($"Test: auto a {ap.Name}");
+                }
+                if (_farView && _debug.LookAt is { } la)
+                {
+                    var spot = ap.World(new Vector2(la.X, la.Z));
+                    var target = new Vector3(spot.X, 0f, spot.Y);
+                    target.Y = _world.GroundHeight(target) + la.Y;
+                    _airportCameraTarget = target;
+                    var d = g - spot;
+                    if (d.LengthSquared() > 0.001f) _camera.Yaw = MathF.Atan2(d.X, d.Y);
+                    _camera.Snap(target, chase: false, heading: 0f);
+                }
             }
         }
 
@@ -592,7 +636,7 @@ public sealed partial class Game : IDisposable
 
         if (_debug.AimBridge && _time > 0.3f && !_onFoot)
         {
-            // Test: l'auto sulla strada, 40 unità prima del ponte più vicino (rincorsa), puntata ad attraversarlo
+            // Test: rincorsa sulla strada o partenza già in velocità all'imbocco del ponte più vicino
             _debug.AimBridge = false;
             Bridge? best = null;
             foreach (var zone in _world.Zones)
@@ -603,9 +647,10 @@ public sealed partial class Game : IDisposable
             {
                 // La rincorsa segue la strada (davanti ai ponti spesso curva), nel verso che attraversa il ponte
                 Vector2 c2 = new(best.Center.X, best.Center.Z), d2 = new(best.Dir.X, best.Dir.Z);
-                Vector3 start = best.Center - best.Dir * (best.Span * 0.5f + 40f);
+                float runUp = _debug.BridgeSpeed.HasValue ? 2f : 40f;
+                Vector3 start = best.Center - best.Dir * (best.Span * 0.5f + runUp);
                 float yaw = MathF.Atan2(best.Dir.X, best.Dir.Z);
-                if (RoadNetwork.Current.Nearest(c2, 4f, out var onRoad))
+                if (!_debug.BridgeSpeed.HasValue && RoadNetwork.Current.Nearest(c2, 4f, out var onRoad))
                 {
                     float sign = Vector2.Dot(onRoad.Edge.Tangent(onRoad.S), d2) >= 0f ? 1f : -1f;
                     float s0 = Math.Clamp(onRoad.S - sign * (best.Span * 0.5f + 40f), 0f, onRoad.Edge.Length);
@@ -613,7 +658,8 @@ public sealed partial class Game : IDisposable
                     start = new Vector3(p.X, 0f, p.Y);
                     yaw = MathF.Atan2(t.X, t.Y);
                 }
-                _player.Place(start with { Y = _world.GroundHeight(start) }, yaw);
+                _player.Place(start with { Y = _world.GroundHeight(start) }, yaw, Math.Min(_debug.BridgeSpeed ?? 0f, _player.MaxSpeed));
+                _bridgeJumpTest = best;
                 Console.WriteLine($"Test: auto davanti al ponte in {best.Center.X:F1}, {best.Center.Z:F1} (lungo {best.Span:F1})");
             }
             else Console.WriteLine("Test: nessun ponte nel territorio caricato");
@@ -833,6 +879,11 @@ public sealed partial class Game : IDisposable
                 _player.EngineOn = true;
             }
         }
+        else if (_pilotedAircraft is { } aircraft)
+        {
+            aircraft.Update(dt, steerIn, flightPitch, aircraft.Airborne ? flightThrottle : taxiThrottle,
+                _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake, _world, BlockedByOwnCars);
+        }
         else
         {
             // Guida con le frecce; rilasciati i tasti l'auto prosegue per inerzia, senza frenare da sola.
@@ -841,7 +892,15 @@ public sealed partial class Game : IDisposable
                                 || (_time >= _debug.HandbrakeFrom && _time < _debug.HandbrakeUntil);
             if (_garage != null) UpdateGarage(dt, pad.SteerX); // nel garage l'auto sta sulla pedana (vedi Game.Garage.cs)
             else
+            {
+                bool wasAirborne = _player.Airborne;
                 _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
+                if (_bridgeJumpTest is { } bridge && !wasAirborne && _player.Airborne && _world.BridgeUnder(_player.Position) == bridge)
+                {
+                    Console.WriteLine($"Test: stacco dal ponte a {MathF.Abs(_player.Speed):F1} u/s");
+                    _bridgeJumpTest = null;
+                }
+            }
             CheckGarageEntry(); // entrando in auto in un'officina si apre la schermata del meccanico
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
@@ -908,7 +967,7 @@ public sealed partial class Game : IDisposable
         _owned.Add(_player);
         _owned.AddRange(_parked);
         // I passanti non attraversano le auto del giocatore; le auto del traffico si fermano per loro
-        _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: _onFoot ? null : _player, makeWay: _traffic?.MakeWay);
+        _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: _onFoot || _pilotedAircraft != null ? null : _player, makeWay: _traffic?.MakeWay);
         _traffic?.Update(dt, _time, _world, _owned,
                          _onFoot && !_onTrain && !_kid.Hidden ? _kid.Position : null, ActivePos, _peds?.Positions);
         Mark("traffico+passanti");
@@ -936,7 +995,8 @@ public sealed partial class Game : IDisposable
         // In treno, dall'alto, la camera si allontana (di più quanto più si va forte): si vede il convoglio intero
         float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(MathF.Abs(_trains.RideView.Speed) * 0.7f, 10f) : 0f;
         _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
-        _camera.Extra = _trainZoom;
+        _camera.Extra = _pilotedAircraft != null ? 10f : _trainZoom;
+        _camera.ChaseExtra = _pilotedAircraft != null ? 6f : 0f;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
         else if (!_onTrain)
@@ -951,6 +1011,9 @@ public sealed partial class Game : IDisposable
                 follow = Noise.Smooth(-0.2f, 0.5f, Vector3.Dot(Vector3.Normalize(kv), _camera.Forward));
             Vector3 camAt = ActivePos + ActiveVelocity * 0.3f;
             if (_debug.FollowTraffic && _traffic?.Followed(ActivePos) is { } car) (camAt, heading) = car;
+            if (_farView && _airportCameraTarget is { } airportTarget) camAt = airportTarget;
+            if (_pilotedAircraft is { } flight)
+                (camAt, heading) = (flight.Position + flight.Forward * 2.1f + Vector3.UnitY * 0.75f, flight.Yaw);
             _camera.Update(dt, camAt, chase: !_farView, heading,
                            walk: _onFoot, follow: follow);
             AvoidWalls(dt);
@@ -960,17 +1023,21 @@ public sealed partial class Game : IDisposable
             else
             {
                 float floor = TerrainFloor();
-                _camFloor = floor >= _camFloor ? floor : Noise.Lerp(_camFloor, floor, Noise.Damp(4f, dt));
+                _camFloor = _camera.ClipLookAt.HasValue || floor >= _camFloor ? floor : Noise.Lerp(_camFloor, floor, Noise.Damp(4f, dt));
                 _camera.Floor = _camFloor;
+                _cameraInside = !_farView && _world.InsideSolid(_camera.Position, 0f);
             }
             // Guardando il cielo da sotto, o con la camera addosso (stretti contro un muro), il personaggio sta davanti alla
             // camera: diventa quasi trasparente
-            float near = Vector3.Distance(_camera.Position, _camera.Target);
-            _kidAlpha = MathF.Min(1f - 0.8f * Noise.Smooth(0.06f, 0.4f, _camera.LookUp), 0.15f + 0.85f * Noise.Smooth(0.5f, 1.3f, near));
+            float near = Vector3.Distance(_camera.Position, ActivePos + new Vector3(0f, FootCameraHeight, 0f));
+            float fadeStart = _camera.ClipLookAt.HasValue ? 0.65f : 0.25f;
+            _kidAlpha = MathF.Min(1f - 0.8f * Noise.Smooth(0.06f, 0.4f, _camera.LookUp), Noise.Smooth(fadeStart, 1.3f, near));
         }
         UpdateMap(dt);
-        if (_engine != null) _engine.Horn = !_onFoot && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
-        _engine?.Update(dt, _player.Rpm, _player.Throttle, running: _player.EngineOn, skid: _player.Skid);
+        if (_engine != null) _engine.Horn = !_onFoot && _pilotedAircraft == null && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
+        if (_pilotedAircraft is { } engineAircraft)
+            _engine?.Update(dt, 0.22f + 0.72f * engineAircraft.Speed / 34f, flightThrottle, running: true);
+        else _engine?.Update(dt, _player.Rpm, _player.Throttle, running: _player.EngineOn, skid: _player.Skid);
 
         _day.Update(dt);
 
@@ -990,7 +1057,8 @@ public sealed partial class Game : IDisposable
             string place = RoadNetwork.Current.SettlementAt(ActivePos.X, ActivePos.Z)?.Name
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
-                            + (_onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
+                            + (_pilotedAircraft != null ? "  |  aereo: GIÙ accelera, SU frena (ripremi da fermo per la retro), A/D o SINISTRA/DESTRA rollio, W/S o SHIFT+GIÙ/SU beccheggio, E per scendere da fermo"
+                              : _onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
                             + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }
     }
@@ -1164,10 +1232,13 @@ public sealed partial class Game : IDisposable
         _clouds.Collect(_cloudItems, _camera.Target, _time);
 
         _player.Collect(_opaque);
+        foreach (var aircraft in _aircraft)
+            if (aircraft == _pilotedAircraft || Vector2.Distance(new(aircraft.Position.X, aircraft.Position.Z), camFlat) < ViewRange + 5f)
+                aircraft.Collect(_opaque, _fading, aircraft == _pilotedAircraft, 0.1f + 0.9f * night);
         if (_garage != null) CollectTurntable(_opaque);
         foreach (var car in _parked)
             if (Vector2.Distance(new Vector2(car.Position.X, car.Position.Z), camFlat) < ViewRange + 4f) car.Collect(_opaque);
-        _kid.Collect(_kidAlpha < 0.99f ? _ghost : _opaque);
+        if (_kidAlpha > 0.01f) _kid.Collect(_kidAlpha < 0.99f ? _ghost : _opaque);
         _particles.Collect(_opaque);
     }
 
@@ -1364,7 +1435,8 @@ public sealed partial class Game : IDisposable
         else if (_mapReveal > 0f) DrawBigMap(size);
         Mark("scena: personaggio e mappa");
         if (_garage == null) DrawCompass(size);
-        if (_garage == null) DrawCarHealth(size);
+        if (_pilotedAircraft is { } aircraftHud) DrawAircraftHud(size, aircraftHud);
+        else if (_garage == null) DrawCarHealth(size);
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
@@ -1382,13 +1454,13 @@ public sealed partial class Game : IDisposable
     {
         if (_farFog == far) return;
         _farFog = far;
-        _lit.SetFloat("uFogNear", far ? ViewRange * 0.7f : _camera.EffectiveDistance + 14f);
+        _lit.SetFloat("uFogNear", far ? ViewRange * 0.7f : _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 34f : 14f));
         _lit.SetFloat("uFogFar", far ? 900f : ViewRange);
         _lit.SetFloat("uFogMax", far ? 0.8f : 1f);
     }
 
     /// <summary>Oltre questa distanza dalla camera la nebbia copre tutto (è la stessa uFogFar dello shader).</summary>
-    private float ViewRange => _camera.EffectiveDistance + 55f;
+    private float ViewRange => _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 100f : 55f);
 
     /// <summary>Metà diagonale del riquadro delle ombre (56 x 56) più lo spazio per le ombre lunghe.</summary>
     private const float ShadowReach = 48f;
@@ -1528,6 +1600,11 @@ public sealed partial class Game : IDisposable
     /// </summary>
     private void ToggleOnFoot()
     {
+        if (_pilotedAircraft is { } aircraft)
+        {
+            ExitAircraft(aircraft);
+            return;
+        }
         if (!_onFoot)
         {
             if (MathF.Abs(_player.Speed) > 0.6f) return;
@@ -1607,6 +1684,11 @@ public sealed partial class Game : IDisposable
         if (_kid.Seated)
         {
             StandFromSeat();
+            return;
+        }
+        if (NearbyAircraft() is { } nearbyAircraft)
+        {
+            EnterAircraft(nearbyAircraft);
             return;
         }
         // Vicino a una sedia o a una panchina (più vicino che a una portiera): ci si siede
@@ -1804,24 +1886,21 @@ public sealed partial class Game : IDisposable
     private float _mouseLookIdle = 10f; // s dall'ultimo movimento del mouse a piedi
 
     /// <summary>
-    /// La camera non entra in case e punti di riferimento. Lungo la linea dalla testa del giocatore (non dal punto guardato,
-    /// che sta un po' avanti nella direzione di corsa e, correndo contro un muro, ci finirebbe dentro) alla camera si cerca
-    /// il primo punto dentro un edificio, e la camera si ferma prima. Ma mai più vicino di una distanza minima, per non
-    /// finire dentro il giocatore: se il muro è più vicino di così, la camera resta dentro l'edificio e lo shader rende
-    /// trasparente quell'edificio (vedi _cameraInside). Si avvicina subito, torna indietro con calma.
+    /// A piedi, la camera si ferma sul lato del giocatore e può arrivare fino alla sua testa.
+    /// Si avvicina subito al muro e torna alla distanza normale con calma.
     /// </summary>
     private void AvoidWalls(float dt)
     {
         _cameraInside = false;
         if (_farView || _camera.Fixed) { _camera.ClipPoint = null; _clipDist = float.MaxValue; return; }
-        Vector3 origin = new(ActivePos.X, _camera.Target.Y, ActivePos.Z);
+        Vector3 origin = _onFoot ? ActivePos + new Vector3(0f, FootCameraHeight, 0f) : new(ActivePos.X, _camera.Target.Y, ActivePos.Z);
         Vector3 desired = _camera.DesiredPosition;
         float len = Vector3.Distance(origin, desired);
         if (len < 0.01f) { _camera.ClipPoint = null; return; }
         Vector3 dir = (desired - origin) / len;
         // A piedi la camera si avvicina al personaggio fin quasi alla sua testa piuttosto che entrare in un muro e
         // vedere dall'altra parte (il personaggio, così vicino, diventa trasparente: vedi _kidAlpha)
-        float minDist = MathF.Min(len, _onFoot ? 0.3f : 3f);
+        float minDist = _onFoot ? 0f : MathF.Min(len, 3f);
         float want = FreeAlong(origin, dir, len) is { } free ? MathF.Max(free, minDist) : len;
         _clipDist = want < MathF.Min(_clipDist, len) ? want : MathF.Min(want, MathF.Min(_clipDist, len) + 5f * dt);
         if (_clipDist >= len - 0.01f)
@@ -1829,10 +1908,20 @@ public sealed partial class Game : IDisposable
             _clipDist = float.MaxValue;
             _camera.ClipPoint = null;
         }
-        else _camera.ClipPoint = origin + dir * _clipDist;
-        _cameraInside = _world.InsideSolid(_camera.Position, 0.15f);
+        else
+        {
+            Vector3 eye = origin + dir * _clipDist;
+            _camera.ClipPoint = eye;
+            if (_onFoot)
+            {
+                var level = eye + _camera.Forward * 0.6f;
+                _camera.ClipLookAt = Vector3.Lerp(level, origin - dir * 0.2f, Noise.Smooth(0.3f, 1.1f, _clipDist));
+            }
+        }
+        if (!_onFoot) _cameraInside = _world.InsideSolid(_camera.Position, 0.15f);
     }
 
+    private const float FootCameraHeight = 0.60f;
     private float _clipDist = float.MaxValue;
     private float _camFloor = float.MinValue;
 
@@ -1843,7 +1932,9 @@ public sealed partial class Game : IDisposable
     /// </summary>
     private float TerrainFloor()
     {
-        Vector3 cam = _camera.ClipPoint ?? _camera.DesiredPosition, from = new(ActivePos.X, _camera.Target.Y, ActivePos.Z);
+        Vector3 cam = _camera.ClipPoint ?? _camera.DesiredPosition;
+        if (_camera.ClipLookAt.HasValue) return _world.GroundHeight(cam) + 0.2f;
+        Vector3 from = new(ActivePos.X, _camera.Target.Y, ActivePos.Z);
         float floor = _world.GroundOrObstacle(cam) + 0.2f;
         for (float t = 0.3f; t < 0.99f; t += 0.07f)
         {
@@ -1858,15 +1949,17 @@ public sealed partial class Game : IDisposable
     /// <summary>Fin dove si può andare da <paramref name="from"/> lungo <paramref name="dir"/> senza entrare in un edificio.</summary>
     private float? FreeAlong(Vector3 from, Vector3 dir, float dist)
     {
-        const float Margin = 0.3f; // la camera resta un po' fuori dal muro (il piano vicino non lo taglia)
-        for (float s = 0.3f; s <= dist; s += 0.12f)
+        float margin = _onFoot ? 0.10f : 0.3f;
+        float step = _onFoot ? 0.07f : 0.12f;
+        float start = _onFoot ? step : 0.3f;
+        for (float s = start; ; s += step)
         {
-            var p = from + dir * s;
+            var p = from + dir * MathF.Min(s, dist);
             // A piedi anche rocce e cespugli (non diventano trasparenti): con la camera bassa la si porta davanti a loro
-            if (_world.InsideSolid(p, Margin) || (_onFoot && _world.ObstacleTop(p) is { } top && p.Y < top + 0.15f))
-                return MathF.Max(0f, s - 0.12f);
+            if (_world.InsideSolid(p, margin) || (_onFoot && _world.ObstacleTop(p) is { } top && p.Y < top + 0.15f))
+                return MathF.Max(0f, s - step);
+            if (s >= dist) return null;
         }
-        return null;
     }
 
 
@@ -2133,6 +2226,7 @@ public sealed partial class Game : IDisposable
         var at = new Vector2(_kid.Position.X, _kid.Position.Z);
         if (_trains != null && _trains.CanBoard(at, out _)) return "  (E per salire sul treno)";
         if (_kid.Seated) return "  (seduti: E o un passo per alzarsi)";
+        if (NearbyAircraft() != null) return "  (E per salire sull'aereo)";
         if (_world.NearestSeat(_kid.Position, SeatReach) != null) return "  (E per sederti)";
         if (_traffic != null && _traffic.CanSteal(at, StealSpeed)) return "  (E per rubare l'auto)";
         return "";
@@ -2215,6 +2309,7 @@ public sealed partial class Game : IDisposable
         _miniLayer?.Dispose();
         _hud?.Dispose();
         _world?.Dispose();
+        DisposeAircraft();
         _player?.Dispose();
         foreach (var car in _parked) car.Dispose();
         _kid?.Dispose();

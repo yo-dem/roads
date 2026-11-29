@@ -53,6 +53,12 @@ public static class VehicleModels
         }
     }
 
+    private static void Axle(MeshBuilder mb, float span, float y, float z, float floor)
+    {
+        mb.AddBox(new Vector3(0f, y, z), new Vector3(span, 0.055f, 0.055f), Dark);
+        mb.AddBox(new Vector3(0f, (y + floor) * 0.5f, z), new Vector3(0.26f, floor - y + 0.035f, 0.10f), Dark);
+    }
+
     private static void Quad(MeshBuilder mb, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 outward, Vector3 color)
     {
         if (Vector3.Dot(Vector3.Cross(b - a, c - a), outward) < 0f) (b, d) = (d, b);
@@ -71,14 +77,15 @@ public static class VehicleModels
         ], 16, (c, a) =>
         {
             float up = MathF.Sin(a), side = MathF.Abs(MathF.Cos(a));
-            if (c.Z > zFront - 0.3f && up > 0.15f && up < 0.9f) return Glass;                            // parabrezza
+            if (c.Z == zFront) return body;                                                            // frontale
+            if (c.Z > zFront - 0.3f && up > 0.15f) return Glass;                                        // parabrezza
             if (c.Z > zBack + 0.25f && c.Z < zFront - 0.38f && up > 0.2f && up < 0.75f && side > 0.6f) return Glass; // finestrini
             if (up > -0.45f && up < -0.25f && side > 0.6f) return band;
             return body;
         });
         // Griglia e paraurti, fari (accesi di notte), specchietti
         RBox(mb, 0f, floorY + 0.12f, zFront - 0.04f, zFront + 0.06f, hw * 0.98f, 0.08f, Dark, 0.02f);
-        RBox(mb, 0f, floorY + 0.32f, zFront - 0.12f, zFront + 0.02f, hw * 0.5f, 0.1f, (c, a) => MathF.Abs(MathF.Sin(a)) < 0.9f ? Dark : Chrome, 0.02f);
+        RBox(mb, 0f, floorY + 0.32f, zFront - 0.12f, zFront + 0.02f, hw * 0.5f, 0.1f, Dark, 0.02f);
         foreach (float s in new[] { -1f, 1f })
         {
             glow.AddBox(new Vector3(s * hw * 0.72f, floorY + 0.3f, zFront - 0.02f), new Vector3(0.16f, 0.08f, 0.06f), HeadLamp);
@@ -122,8 +129,11 @@ public static class VehicleModels
         foreach (float s in new[] { -1f, 1f }) glow.AddBox(new Vector3(s * 0.42f, 0.44f, -2.13f), new Vector3(0.1f, 0.06f, 0.04f), new Vector3(1f, 0.15f, 0.1f));
         // Ruote: anteriore sotto la cabina, due assi dietro
         foreach (float z in new[] { 1.6f, -0.95f, -1.55f })
+        {
+            Axle(mb, 1.0f, 0.25f, z, 0.36f);
             foreach (float s in new[] { -1f, 1f })
                 Wheel(mb, new Vector3(s * 0.5f, 0.25f, z), 0.25f, 0.14f, z > 0f ? yellow : Dark);
+        }
         glow.AddBox(new Vector3(0f, 1.46f, 1.4f), new Vector3(0.28f, 0.06f, 0.1f), Amber);              // lampeggiante
     }
 
@@ -160,8 +170,11 @@ public static class VehicleModels
         PlaneModel.Loft(mb, [new(-2.32f, 0.85f, 0.22f, 0.22f, 2f, 0f), new(-2.26f, 0.85f, 0.22f, 0.22f, 2f, 0f)], 14, (_, _) => Dark);
         foreach (float s in new[] { -1f, 1f }) glow.AddBox(new Vector3(s * 0.48f, 0.5f, -2.27f), new Vector3(0.1f, 0.08f, 0.04f), new Vector3(1f, 0.15f, 0.1f));
         foreach (float z in new[] { 1.75f, -1.1f, -1.7f })
+        {
+            Axle(mb, 1.0f, 0.25f, z, 0.36f);
             foreach (float s in new[] { -1f, 1f })
                 Wheel(mb, new Vector3(s * 0.5f, 0.25f, z), 0.25f, 0.14f, z > 0f ? red : null);
+        }
     }
 
     // ------------------------------------------------------------------ trattorino e carrelli bagagli
@@ -183,8 +196,11 @@ public static class VehicleModels
         glow.AddBox(new Vector3(0f, 0.98f, -0.15f), new Vector3(0.1f, 0.05f, 0.1f), Amber);
         foreach (float s in new[] { -1f, 1f }) glow.AddBox(new Vector3(s * 0.22f, 0.34f, 0.56f), new Vector3(0.08f, 0.05f, 0.03f), HeadLamp);
         foreach (float z in new[] { 0.32f, -0.32f })
+        {
+            Axle(mb, 0.66f, 0.14f, z, 0.16f);
             foreach (float s in new[] { -1f, 1f })
                 Wheel(mb, new Vector3(s * 0.33f, 0.14f, z), 0.14f, 0.1f);
+        }
         PlaneModel.Strut(mb, new Vector3(0f, 0.18f, -0.5f), new Vector3(0f, 0.18f, -0.68f), 0.03f, Dark);   // gancio
     }
 
@@ -201,8 +217,11 @@ public static class VehicleModels
         }
         PlaneModel.Strut(mb, new Vector3(0f, 0.18f, 0.45f), new Vector3(0f, 0.14f, 0.72f), 0.025f, Dark);
         foreach (float z in new[] { -0.32f, 0.32f })
+        {
+            Axle(mb, 0.50f, 0.09f, z, 0.20f);
             foreach (float s in new[] { -1f, 1f })
                 Wheel(mb, new Vector3(s * 0.25f, 0.09f, z), 0.09f, 0.06f);
+        }
         float y = 0.25f;
         for (int b = 0; b < 5; b++)
         {
@@ -220,6 +239,7 @@ public static class VehicleModels
     {
         var white = new Vector3(0.94f, 0.94f, 0.92f);
         RBox(mb, 0f, 0.2f, -0.65f, 0.65f, 0.32f, 0.06f, white, 0.03f);
+        foreach (float z in new[] { -0.5f, 0.5f }) Axle(mb, 0.56f, 0.1f, z, 0.16f);
         const int Steps = 6;
         for (int k = 0; k < Steps; k++)
         {
@@ -256,8 +276,11 @@ public static class VehicleModels
         glow.AddBox(new Vector3(-0.08f, 0.5f, 0.445f), new Vector3(0.04f, 0.04f, 0.01f), new Vector3(0.3f, 1f, 0.4f));
         glow.AddBox(new Vector3(0.0f, 0.5f, 0.445f), new Vector3(0.04f, 0.04f, 0.01f), Amber);
         foreach (float z in new[] { -0.3f, 0.3f })
+        {
+            Axle(mb, 0.52f, 0.1f, z, 0.20f);
             foreach (float s in new[] { -1f, 1f })
                 Wheel(mb, new Vector3(s * 0.26f, 0.1f, z), 0.1f, 0.06f);
+        }
         PlaneModel.Strut(mb, new Vector3(0f, 0.2f, -0.4f), new Vector3(0f, 0.12f, -0.75f), 0.03f, Dark);   // timone
         // Il cavo che scende e corre a terra, avvolto a esse
         var pts = new[] { new Vector3(0.26f, 0.5f, 0.1f), new Vector3(0.4f, 0.2f, 0.2f), new Vector3(0.6f, 0.03f, 0.4f), new Vector3(0.9f, 0.03f, 0.3f), new Vector3(1.1f, 0.03f, 0.6f), new Vector3(1.4f, 0.03f, 0.8f) };

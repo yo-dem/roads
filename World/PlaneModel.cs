@@ -172,7 +172,7 @@ public static class PlaneModel
     /// cono di coda che si assottiglia, ala alta coi montanti, deriva a freccia, carrello triciclo con le carenature.
     /// Lungo 4,2, apertura 5,4.
     /// </summary>
-    public static void HighWing(MeshBuilder mb, MeshBuilder glow, Livery l, float propPhase)
+    internal static void HighWing(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller)
     {
         const float Y0 = 0.62f; // asse della fusoliera
         Ring[] rings =
@@ -218,7 +218,7 @@ public static class PlaneModel
         Wing(mb, new Vector3(0f, Y0 + 0.36f, -1.85f), new Vector3(0f, Y0 + 1.15f, -2.28f), 0.66f, 0.34f, 0.07f, l.Stripe, l.Accent, vertical: true);
         glow.AddBox(new Vector3(0f, Y0 + 1.17f, -2.3f), new Vector3(0.04f, 0.05f, 0.05f), new Vector3(1f, 1f, 1f)); // luce di coda
         // Elica bipala, ogiva del colore della fascia
-        Propeller(mb, new Vector3(0f, Y0, 2.0f), 0.72f, 2, propPhase, l.Stripe);
+        propeller(new Vector3(0f, Y0, 2.0f), 0.72f, 2, l.Stripe);
         // Carrello triciclo: gambe a balestra con le carenature, ruotino anteriore
         foreach (float s in new[] { 1f, -1f })
         {
@@ -240,7 +240,7 @@ public static class PlaneModel
     /// Bimotore da trasporto leggero ad ala bassa (tipo navetta regionale): muso lungo, cabina con la fila di oblò,
     /// coda a T rovesciata, due gondole motore sull'ala con le eliche tripala, carrello alto. Lungo 6, apertura 7,4.
     /// </summary>
-    public static void LowWingTwin(MeshBuilder mb, MeshBuilder glow, Livery l, float propPhase)
+    internal static void LowWingTwin(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller)
     {
         const float Y0 = 0.98f;
         Ring[] rings =
@@ -285,7 +285,7 @@ public static class PlaneModel
                      if (up > -0.2f && up < 0.15f && MathF.Abs(MathF.Cos(a)) > 0.7f) return l.Stripe;
                      return l.Body;
                  });
-            Propeller(mb, new Vector3(nx, ny, 1.72f), 0.82f, 3, propPhase + s, l.Body);
+            propeller(new Vector3(nx, ny, 1.72f), 0.82f, 3, l.Body);
             // Scarichi
             mb.AddBox(new Vector3(nx + s * 0.2f, ny - 0.05f, 0.95f), new Vector3(0.06f, 0.06f, 0.25f), Rubber);
             // Carrello principale sotto la gondola: gamba, forcella, due ruote

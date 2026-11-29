@@ -91,7 +91,7 @@ public sealed partial class Zone
     /// <summary>Un tavolino tondo (gamba centrale e piede a croce), alto quanto un tavolo per il personaggio.</summary>
     private static void RoundTable(MeshBuilder mb, Vector3 at, float radius, Vector3 top)
     {
-        const float H = 0.36f;
+        const float H = 0.40f;
         mb.AddBox(at + new Vector3(0, 0.01f, 0), new Vector3(radius * 1.3f, 0.02f, 0.04f), SeatMetal);
         mb.AddBox(at + new Vector3(0, 0.01f, 0), new Vector3(0.04f, 0.02f, radius * 1.3f), SeatMetal);
         mb.AddPrism(at, 0.025f, 0.025f, H - 0.02f, 8, SeatMetal);
