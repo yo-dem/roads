@@ -201,6 +201,27 @@ public sealed class Airport
         }
     }
 
+    /// <summary>
+    /// Gli stalli occupati del parcheggio (un po' più della metà, sempre gli stessi per questo aeroporto): posizione nel
+    /// mondo e direzione del muso (verso la corsia in mezzo). Lì il gioco mette auto vere, che si possono prendere.
+    /// </summary>
+    public List<(Vector3 Pos, float Yaw)> ParkedCars()
+    {
+        var list = new List<(Vector3, float)>();
+        var (pmin, pmax) = Parking;
+        float mid = (pmin.Y + pmax.Y) * 0.5f;
+        foreach (float z in new[] { pmin.Y + 2.6f, pmax.Y - 2.6f })
+            for (float x = pmin.X + 4.5f; x < pmax.X - 1f; x += 3f)
+            {
+                if (Noise.Hash01((int)(x * 3f), (int)(z * 3f), (int)Center.X) < 0.45f) continue;
+                Vector2 at = World(x, z + (z < mid ? -0.2f : 0.2f));
+                // Muso verso la corsia centrale del parcheggio
+                Vector2 toward = World(x, mid) - at;
+                list.Add((new Vector3(at.X, BaseY, at.Y), MathF.Atan2(toward.X, toward.Y)));
+            }
+        return list;
+    }
+
     // ------------------------------------------------------------------ servizi per il resto del mondo
 
     /// <summary>Il punto è riservato all'aeroporto (con un margine)? Vale come la fascia della ferrovia.</summary>

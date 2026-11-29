@@ -34,7 +34,7 @@ public sealed partial class Zone
         ApronCones(mb);
         Floodlights(mb, glow);
         Landscaping(mb, rng);
-        ParkedCars(mb, rng);
+        Gardens(mb, glow, rng);
         Radar(mb, new Vector2(Airport.MaxX - 18f, 54f));
         TerminalSign(mb, glow);
         mb.Transform = glow.Transform = _apFrame;
@@ -137,7 +137,7 @@ public sealed partial class Zone
     {
         var light = Vector3.Min(grass * 1.13f, Vector3.One);
         for (float z = 13f; z < Airport.MaxZ - 2f; z += 8f)
-            Flat(mb, new Vector2(0f, z + 2f), 0f, (Airport.MaxX - 3f) * 2f, 4f, 0.006f, light);
+            Flat(mb, new Vector2(0f, z + 2f), 0f, (Airport.MaxX - 3f) * 2f, 4f, GrassL, light);
     }
 
     /// <summary>
@@ -163,10 +163,10 @@ public sealed partial class Zone
                 float size = MathF.Min(3.2f, w * 0.5f);
                 // Lettura per chi arriva: "su" del testo lungo f, "destra" a destra di f
                 var right = new Vector3(-f.Y, 0f, f.X);
-                var m = new Matrix4x4(right.X, 0f, right.Z, 0f, f.X, 0f, f.Y, 0f, 0f, 1f, 0f, 0f, at.X, 0.045f, at.Y, 1f);
+                var m = new Matrix4x4(right.X, 0f, right.Z, 0f, f.X, 0f, f.Y, 0f, 0f, 1f, 0f, 0f, at.X, 0f, at.Y, 1f);
                 mb.Transform = m * _apFrame;
                 float tw = HudGeometry.TextWidth(text, size);
-                Text3D(mb, text, new Vector3(-tw * 0.5f, size * 0.5f, 0f), size, MarkWhite);
+                Text3D(mb, text, new Vector3(-tw * 0.5f, size * 0.5f, (a != 0f ? CrossL : RunwayL) + PaintL), size, MarkWhite);
             }
         }
         mb.Transform = _apFrame;
@@ -257,7 +257,6 @@ public sealed partial class Zone
             var a = new Vector3(-h.X - 0.1f, H, z0); var b = new Vector3(h.X + 0.1f, H, z0);
             var cc = new Vector3(h.X + 0.1f, H + 0.9f, z1); var d = new Vector3(-h.X - 0.1f, H + 0.9f, z1);
             mb.AddQuad(a, b, cc, d, GarageRoof);
-            mb.AddQuad(d, cc, b, a, GarageRoof * 0.8f);
             glow.AddBox(new Vector3(0, H + 0.45f, z1 - 0.02f), new Vector3(W - 0.4f, 0.8f, 0.03f), new Vector3(0.75f, 0.85f, 0.95f)); // lucernari
             mb.AddBox(new Vector3(0, H + 0.45f, z1), new Vector3(W + 0.2f, 0.9f, 0.05f), GarageRoof * 0.9f);
         }
@@ -447,14 +446,14 @@ public sealed partial class Zone
             // Piazzola: un riquadro giallo di linee sottili e il numero dipinto davanti
             foreach (float s in new[] { -1f, 1f })
             {
-                Flat(mb, at + new Vector2(s * 4.5f, -0.5f), MathF.PI / 2f, 9f, 0.14f, 0.026f, MarkYellow);
-                Flat(mb, at + new Vector2(0f, -0.5f + s * 4.5f), 0f, 9f, 0.14f, 0.026f, MarkYellow);
+                Flat(mb, at + new Vector2(s * 4.5f, -0.5f), MathF.PI / 2f, 9f, 0.14f, ApronL + PaintL, MarkYellow);
+                Flat(mb, at + new Vector2(0f, -0.5f + s * 4.5f), 0f, 9f, 0.14f, ApronL + PaintL, MarkYellow);
             }
             var num = at + new Vector2(0f, -6.2f);
             if (Mine(num))
             {
                 // Il numero si legge guardando il piazzale dagli hangar (verso +Z)
-                var m = new Matrix4x4(-1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, num.X, 0.03f, num.Y, 1f);
+                var m = new Matrix4x4(-1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, num.X, ApronL + PaintL, num.Y, 1f);
                 mb.Transform = m * _apFrame;
                 string t = (stands.Length - i).ToString(); // (crescenti da sinistra guardando dagli hangar)
                 float tw = HudGeometry.TextWidth(t, 1.4f);
@@ -464,7 +463,7 @@ public sealed partial class Zone
             // Una chiazza d'olio scura sotto il muso, se c'è (o c'era) un aereo
             if (rng.NextSingle() < 0.7f)
                 Flat(mb, at + new Vector2((rng.NextSingle() - 0.5f) * 2f, 1.5f + rng.NextSingle()), rng.NextSingle() * 3f,
-                     0.8f + rng.NextSingle() * 0.8f, 0.6f + rng.NextSingle() * 0.6f, 0.024f, new Vector3(0.36f, 0.36f, 0.36f));
+                     0.8f + rng.NextSingle() * 0.8f, 0.6f + rng.NextSingle() * 0.6f, ApronL + PaintL * 0.5f, new Vector3(0.36f, 0.36f, 0.36f));
         }
         // Zeppe gialle sotto le ruote degli aerei parcheggiati fuori
         foreach (var p in _ap!.Planes)
@@ -518,7 +517,7 @@ public sealed partial class Zone
             foreach (float sx in new[] { -0.6f, 0.6f })
                 foreach (float sz in new[] { -0.45f, 0.45f })
                     mb.AddPrism(new Vector3(sx, 0f, sz), 0.15f, 0.15f, 0.2f, 8, TyreBlack);
-            Flat(mb, gpu + new Vector2(1.6f, 0.6f), 0.5f, 2.8f, 0.07f, 0.04f, Dark); // il cavo
+            Flat(mb, gpu + new Vector2(1.6f, 0.6f), 0.5f, 2.8f, 0.07f, ApronL + PaintL, Dark); // il cavo
         }
         var cart = new Vector2(-38f, -22f);
         AirBox(cart, new Vector2(0.5f, 0.35f), 0f);
@@ -532,7 +531,7 @@ public sealed partial class Zone
         // Sbarre gialle e nere a terra lungo il bordo del piazzale verso gli hangar (tra un hangar e l'altro)
         foreach (float x in new[] { -43f, -25f })
             for (int k = 0; k < 4; k++)
-                Flat(mb, new Vector2(x + (k - 1.5f) * 0.9f, Airport.Apron.Min.Y + 1f), 0.6f, 0.6f, 1.6f, 0.03f, k % 2 == 0 ? MarkYellow : Dark);
+                Flat(mb, new Vector2(x + (k - 1.5f) * 0.9f, Airport.Apron.Min.Y + 1f), 0.6f, 0.6f, 1.6f, ApronL + PaintL, k % 2 == 0 ? MarkYellow : Dark);
         mb.Transform = _apFrame;
     }
 
@@ -628,38 +627,6 @@ public sealed partial class Zone
         mb.Transform = _apFrame;
     }
 
-    /// <summary>Le auto parcheggiate negli stalli (non tutti pieni): utilitarie di vari colori, ferme. Ostacoli.</summary>
-    private void ParkedCars(MeshBuilder mb, Random rng)
-    {
-        var paints = new[] { new Vector3(0.85f, 0.2f, 0.18f), new Vector3(0.2f, 0.35f, 0.75f), new Vector3(0.92f, 0.92f, 0.9f),
-                             new Vector3(0.15f, 0.15f, 0.17f), new Vector3(0.55f, 0.58f, 0.62f), new Vector3(0.95f, 0.75f, 0.2f), new Vector3(0.25f, 0.55f, 0.3f) };
-        var (pmin, pmax) = Airport.Parking;
-        foreach (float z in new[] { pmin.Y + 2.6f, pmax.Y - 2.6f })
-            for (float x = pmin.X + 4.5f; x < pmax.X - 1f; x += 3f)
-            {
-                if (Noise.Hash01((int)(x * 3f), (int)(z * 3f), (int)_ap!.Center.X) < 0.45f) continue;
-                var at = new Vector2(x, z + (z < (pmin.Y + pmax.Y) * 0.5f ? -0.2f : 0.2f));
-                AirBox(at, new Vector2(0.55f, 0.95f), 0f);
-                if (!Mine(at)) continue;
-                var paint = paints[rng.Next(paints.Length)];
-                float turn = z < (pmin.Y + pmax.Y) * 0.5f ? 0f : MathF.PI;
-                mb.Transform = Matrix4x4.CreateRotationY(turn) * Matrix4x4.CreateTranslation(at.X, 0.03f, at.Y) * _apFrame;
-                mb.BeginObject();
-                mb.AddBox(new Vector3(0, 0.42f, 0), new Vector3(1.05f, 0.45f, 1.85f), paint);
-                mb.AddBox(new Vector3(0, 0.82f, -0.12f), new Vector3(0.9f, 0.38f, 1f), paint * 0.95f);
-                mb.AddBox(new Vector3(0, 0.82f, -0.12f), new Vector3(0.92f, 0.28f, 0.9f), Glass);
-                foreach (float sx in new[] { -0.5f, 0.5f })
-                    foreach (float sz in new[] { -0.6f, 0.6f })
-                    {
-                        var keep = mb.Transform;
-                        mb.Transform = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(sx, 0.2f, sz) * keep;
-                        mb.AddPrism(new Vector3(0, -0.08f, 0), 0.2f, 0.2f, 0.16f, 8, TyreBlack);
-                        mb.Transform = keep;
-                    }
-                mb.EndObject(building: true);
-            }
-        mb.Transform = _apFrame;
-    }
 
     /// <summary>Il radar: traliccio e antenna a parabola allungata, nell'erba in fondo alle piste.</summary>
     private void Radar(MeshBuilder mb, Vector2 c)
@@ -722,7 +689,7 @@ public sealed partial class Zone
         mb.AddBox(new Vector3(-2.8f, 0.62f, back + 0.3f), new Vector3(0.3f, 0.2f, 0.2f), new Vector3(0.2f, 0.35f, 0.65f));
         mb.AddBox(new Vector3(-2f, 1.5f, back - 0.18f), new Vector3(3f, 1.1f, 0.04f), new Vector3(0.62f, 0.55f, 0.42f));
         for (int k = 0; k < 8; k++)
-            mb.AddBox(new Vector3(-3.2f + k * 0.34f, 1.5f + (k % 3 - 1) * 0.25f, back - 0.14f), new Vector3(0.05f, 0.3f, 0.04f), Steel * 0.9f);
+            mb.AddBox(new Vector3(-3.2f + k * 0.34f, 1.5f + (k % 3 - 1) * 0.25f, back - 0.12f), new Vector3(0.05f, 0.3f, 0.04f), Steel * 0.9f); // (staccati dal pannello)
         // Armadio rosso degli attrezzi e carrello
         mb.AddBox(new Vector3(0.6f, 0.75f, back + 0.25f), new Vector3(1f, 1.5f, 0.6f), ToolRed);
         for (int k = 0; k < 5; k++) mb.AddBox(new Vector3(0.6f, 0.25f + k * 0.27f, back + 0.56f), new Vector3(0.9f, 0.02f, 0.02f), Dark);

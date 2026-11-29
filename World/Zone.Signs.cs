@@ -17,7 +17,7 @@ public sealed partial class Zone
         _ => new(0.10f, 0.48f, 0.26f),
     };
 
-    private const float SignLetter = 0.24f; // altezza delle lettere
+    private const float SignLetter = 0.12f; // altezza delle lettere (un cartello vero: lettere di 20-25 cm)
 
     private void BuildSignposts(MeshBuilder mb, List<(float X, float Z, float R)> placed)
     {
@@ -26,23 +26,22 @@ public sealed partial class Zone
             var p = new Vector3(post.Pos.X - Origin.X, 0f, post.Pos.Y - Origin.Z);
             if (!InZone(p, 0.5f)) continue;
             p.Y = HeightLocal(p.X, p.Z) + PathRaise;
-            float top = 1.9f + post.Blades.Count * 0.4f;
+            float top = 1.5f + post.Blades.Count * 0.24f;
             Matrix4x4 old = mb.Transform;
             mb.Transform = Matrix4x4.CreateTranslation(p) * old;
-            mb.BeginObject();
-            mb.AddPrism(Vector3.Zero, 0.06f, 0.05f, top + 0.15f, 8, Pole);
-            mb.AddPrism(new Vector3(0, top + 0.15f, 0), 0.08f, 0.02f, 0.08f, 8, Pole); // tappo
+            // (non è un oggetto che sbiadisce: i cartelli si vedono sempre, servono a orientarsi)
+            mb.AddPrism(Vector3.Zero, 0.035f, 0.03f, top + 0.08f, 8, Pole);
+            mb.AddPrism(new Vector3(0, top + 0.08f, 0), 0.045f, 0.01f, 0.05f, 8, Pole); // tappo
             for (int i = 0; i < post.Blades.Count; i++)
             {
                 var (text, dir, kind) = post.Blades[i];
-                float y = top - 0.05f - i * 0.4f;
+                float y = top - 0.06f - i * 0.24f;
                 // La freccia lungo +X locale, ruotata verso la strada da prendere
                 float yaw = MathF.Atan2(-dir.Y, dir.X);
                 mb.Transform = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(p) * old;
                 SignBlade(mb, y, text, SignColor(kind));
             }
             mb.Transform = Matrix4x4.CreateTranslation(p) * old;
-            mb.EndObject(building: true);
             mb.Transform = old;
             AddCollider(p.X, p.Z, 0.12f);
             placed.Add((p.X, p.Z, 0.5f));
@@ -52,9 +51,9 @@ public sealed partial class Zone
     /// <summary>Una freccia: tavola rettangolare con la punta verso +X, la cornice chiara e il testo sulle due facce.</summary>
     private static void SignBlade(MeshBuilder mb, float y, string text, Vector3 color)
     {
-        const float H = 0.34f, T = 0.04f, Tip = 0.22f;
-        float len = HudGeometry.TextWidth(text, SignLetter) + 0.4f;
-        float x0 = 0.1f, x1 = x0 + len; // dal palo in fuori
+        const float H = 0.19f, T = 0.025f, Tip = 0.12f;
+        float len = HudGeometry.TextWidth(text, SignLetter) + 0.22f;
+        float x0 = 0.04f, x1 = x0 + len; // dal palo in fuori
         Matrix4x4 old = mb.Transform;
         mb.AddBox(new Vector3((x0 + x1) * 0.5f, y, 0f), new Vector3(len, H, T), color);
         // La punta: un prisma triangolare
@@ -69,7 +68,7 @@ public sealed partial class Zone
         mb.AddQuad(b + new Vector3(0, 0, T * 0.5f), b - new Vector3(0, 0, T * 0.5f), c - new Vector3(0, 0, T * 0.5f), c + new Vector3(0, 0, T * 0.5f), color);
         // Il testo, bianco, su entrambe le facce (sul retro specchiato, così si legge anche da dietro)
         var white = new Vector3(0.96f, 0.96f, 0.94f);
-        float start = x0 + 0.2f;
+        float start = x0 + 0.11f;
         foreach (float face in new[] { 1f, -1f })
         {
             mb.Transform = (face > 0f ? Matrix4x4.Identity
@@ -85,7 +84,7 @@ public sealed partial class Zone
     /// </summary>
     public static void Text3D(MeshBuilder mb, string text, Vector3 topLeft, float size, Vector3 color)
     {
-        float w = size * 0.72f, stroke = MathF.Max(0.02f, size * 0.13f), x = topLeft.X;
+        float w = size * 0.72f, stroke = MathF.Max(0.012f, size * 0.13f), x = topLeft.X;
         Matrix4x4 old = mb.Transform;
         foreach (char ch in text)
         {

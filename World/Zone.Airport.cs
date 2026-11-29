@@ -46,44 +46,45 @@ public sealed partial class Zone
         for (int i = 0; i < Airport.Runways.Length; i++)
         {
             var (c, a, len, w) = Airport.Runways[i];
-            float y = i == 2 ? 0.036f : 0.03f; // la pista di traverso sta sopra le altre dove si incrociano
+            float y = i == 2 ? CrossL : RunwayL; // la pista di traverso sta sopra le altre dove si incrociano
             Flat(mb, c, a, len, w, y, RunwayAsphalt, 0.08f);
             Vector2 u = new(MathF.Cos(a), MathF.Sin(a)), v = new(-u.Y, u.X);
             foreach (float side in new[] { -1f, 1f })
-                Flat(mb, c + v * side * (w * 0.5f - 0.3f), a, len - 1f, 0.22f, y + 0.004f, MarkWhite); // bordi
-            for (float s = -len * 0.5f + 12f; s < len * 0.5f - 12f; s += 6f)                         // mezzeria
-                Flat(mb, c + u * (s + 1.5f), a, 3f, 0.28f, y + 0.004f, MarkWhite);
+                Flat(mb, c + v * side * (w * 0.5f - 0.3f), a, len - 1f, 0.22f, y + PaintL, MarkWhite); // bordi
+            for (float s = -len * 0.5f + 17f; s < len * 0.5f - 17f; s += 6f)                         // mezzeria (dopo i numeri)
+                Flat(mb, c + u * (s + 1.5f), a, 3f, 0.28f, y + PaintL, MarkWhite);
             foreach (float end in new[] { -1f, 1f })                                                // soglie
                 for (int b = 0; b < 6; b++)
                 {
                     float across = (b - 2.5f) * w / 7f;
-                    Flat(mb, c + u * end * (len * 0.5f - 4f) + v * across, a, 5f, 0.45f, y + 0.004f, MarkWhite);
+                    Flat(mb, c + u * end * (len * 0.5f - 4f) + v * across, a, 5f, 0.45f, y + PaintL, MarkWhite);
                 }
         }
         var taxiC = new Vector2((Airport.TaxiFrom + Airport.TaxiTo) * 0.5f, Airport.TaxiZ);
-        Flat(mb, taxiC, 0f, Airport.TaxiTo - Airport.TaxiFrom + Airport.TaxiHalf * 2f, Airport.TaxiHalf * 2f, 0.024f, TaxiAsphalt);
-        Flat(mb, taxiC, 0f, Airport.TaxiTo - Airport.TaxiFrom, 0.18f, 0.028f, MarkYellow);
+        Flat(mb, taxiC, 0f, Airport.TaxiTo - Airport.TaxiFrom + Airport.TaxiHalf * 2f, Airport.TaxiHalf * 2f, TaxiL, TaxiAsphalt);
+        Flat(mb, taxiC, 0f, Airport.TaxiTo - Airport.TaxiFrom, 0.18f, TaxiL + PaintL, MarkYellow);
         float linkLen = Airport.Runways[0].Center.Y - Airport.Runways[0].Width * 0.5f - Airport.TaxiZ;
         foreach (float x in Airport.TaxiLinks)
         {
             var lc = new Vector2(x, Airport.TaxiZ + linkLen * 0.5f);
-            Flat(mb, lc, MathF.PI / 2f, linkLen + 0.5f, Airport.TaxiHalf * 2f, 0.024f, TaxiAsphalt);
-            Flat(mb, lc, MathF.PI / 2f, linkLen, 0.18f, 0.028f, MarkYellow);
+            Flat(mb, lc, MathF.PI / 2f, linkLen + 0.5f, Airport.TaxiHalf * 2f, TaxiL, TaxiAsphalt);
+            Flat(mb, lc, MathF.PI / 2f, linkLen, 0.18f, TaxiL + PaintL, MarkYellow);
         }
-        Flat(mb, (Airport.Apron.Min + Airport.Apron.Max) * 0.5f, 0f, Airport.Apron.Max.X - Airport.Apron.Min.X, Airport.Apron.Max.Y - Airport.Apron.Min.Y, 0.02f, ApronConcrete, 0.1f);
-        Rect(mb, Airport.Parking, 0.018f, TaxiAsphalt);
+        Flat(mb, (Airport.Apron.Min + Airport.Apron.Max) * 0.5f, 0f, Airport.Apron.Max.X - Airport.Apron.Min.X, Airport.Apron.Max.Y - Airport.Apron.Min.Y, ApronL, ApronConcrete, 0.1f);
+        Rect(mb, Airport.Parking, ParkL, TaxiAsphalt);
         for (float x = Airport.Parking.Min.X + 3f; x < Airport.Parking.Max.X - 1f; x += 3f) // stalli
             foreach (float z in new[] { Airport.Parking.Min.Y + 2.6f, Airport.Parking.Max.Y - 2.6f })
-                Flat(mb, new Vector2(x, z), MathF.PI / 2f, 4.8f, 0.14f, 0.022f, MarkWhite);
-        foreach (var lane in Airport.Lanes) Rect(mb, lane, 0.022f, TaxiAsphalt);
+                Flat(mb, new Vector2(x, z), MathF.PI / 2f, 4.8f, 0.14f, ParkL + PaintL, MarkWhite);
+        foreach (var lane in Airport.Lanes) Rect(mb, lane, LaneL, TaxiAsphalt);
         // Le linee gialle che portano ogni aereo parcheggiato fuori alla via di rullaggio
         foreach (var p in ap.Planes)
             if (p.At.Y > Airport.Apron.Min.Y + 2f)
-                Flat(mb, new Vector2(p.At.X, (p.At.Y + Airport.TaxiZ) * 0.5f), MathF.PI / 2f, Airport.TaxiZ - p.At.Y, 0.16f, 0.026f, MarkYellow);
+                Flat(mb, new Vector2(p.At.X, (p.At.Y + Airport.TaxiZ) * 0.5f), MathF.PI / 2f, Airport.TaxiZ - p.At.Y, 0.16f, TaxiL + PaintL, MarkYellow);
 
         // --- Costruzioni
         foreach (var (c, h) in Airport.Hangars) Hangar(mb, glow, c, h);
         AirTerminal(mb, glow);
+        FireStation(mb, glow, new Vector2(58f, -48f));
         AirTower(mb, glow);
         Windsock(mb, new Vector2(Airport.MaxX - 14f, (Airport.Runways[0].Center.Y + Airport.Runways[1].Center.Y) * 0.5f));
         AirFence(mb);
@@ -99,26 +100,37 @@ public sealed partial class Zone
         _ap = null;
     }
 
+    // Quote dei livelli a terra (sopra il terreno spianato): ben distanziate, così due superfici non si contendono mai
+    // lo stesso piano (sfarfallio). Le strisce dipinte stanno un livello sopra la superficie su cui sono.
+    private const float GrassL = 0.008f, ParkL = 0.02f, ApronL = 0.032f, LaneL = 0.044f, TaxiL = 0.056f,
+                        RunwayL = 0.068f, CrossL = 0.092f, PaintL = 0.012f;
+
     /// <summary>
     /// Una superficie piatta (rettangolo di centro <paramref name="c"/>, direzione <paramref name="angle"/> da +X,
-    /// lunga e larga), alla quota <paramref name="y"/>: a quadrotti di 4 unità, ognuno nel pezzo in cui cade.
+    /// lunga e larga), alla quota <paramref name="y"/>: a lastre di 4 unità (ognuna nel pezzo in cui cade), una sola
+    /// faccia verso l'alto, coi bordi che combaciano esattamente con quelli delle lastre accanto (niente sovrapposizioni).
     /// </summary>
     private void Flat(MeshBuilder mb, Vector2 c, float angle, float len, float wid, float y, Vector3 color, float jitter = 0f)
     {
         Vector2 u = new(MathF.Cos(angle), MathF.Sin(angle)), v = new(-u.Y, u.X);
         int nu = Math.Max(1, (int)MathF.Ceiling(len / 4f)), nv = Math.Max(1, (int)MathF.Ceiling(wid / 4f));
         float cu = len / nu, cv = wid / nv;
+        Vector3 P(int i, int j)
+        {
+            Vector2 p = c + u * (-len * 0.5f + i * cu) + v * (-wid * 0.5f + j * cv);
+            return new Vector3(p.X, y, p.Y);
+        }
+        mb.Transform = _apFrame;
         for (int i = 0; i < nu; i++)
             for (int j = 0; j < nv; j++)
             {
                 Vector2 at = c + u * (-len * 0.5f + (i + 0.5f) * cu) + v * (-wid * 0.5f + (j + 0.5f) * cv);
                 if (!Mine(at)) continue;
-                mb.Transform = Matrix4x4.CreateRotationY(-angle) * Matrix4x4.CreateTranslation(at.X, y, at.Y) * _apFrame;
                 // (con jitter ogni lastra ha la sua sfumatura: asfalto e cemento non sono mai tutti uguali)
                 float tint = jitter > 0f ? 1f + (Noise.Hash01((int)MathF.Round(at.X * 4f), (int)MathF.Round(at.Y * 4f), 57) - 0.5f) * jitter : 1f;
-                mb.AddBox(Vector3.Zero, new Vector3(cu + 0.02f, 0.012f, cv + 0.02f), color * tint);
+                UpTriangle(mb, P(i, j), P(i + 1, j), P(i + 1, j + 1), color * tint);
+                UpTriangle(mb, P(i, j), P(i + 1, j + 1), P(i, j + 1), color * tint);
             }
-        mb.Transform = _apFrame;
     }
 
     private void Rect(MeshBuilder mb, (Vector2 Min, Vector2 Max) r, float y, Vector3 color) =>
@@ -172,19 +184,18 @@ public sealed partial class Zone
             Vector3 P(float a, float z) => new(h.X * MathF.Cos(a), wall + (H - wall) * MathF.Sin(a), z);
             var col = HangarMetal * (0.85f + 0.12f * MathF.Sin(a0 + 0.3f));
             mb.AddQuad(P(a0, h.Y), P(a1, h.Y), P(a1, -h.Y), P(a0, -h.Y), col);
-            mb.AddQuad(P(a0, -h.Y), P(a1, -h.Y), P(a1, h.Y), P(a0, h.Y), col * 0.8f); // (dentro)
             // Le due facce ad arco: il fondo chiuso, il davanti aperto sotto (solo la lunetta sopra la porta)
             foreach (float z in new[] { -h.Y, h.Y })
             {
                 Vector3 m = new(0f, wall, z);
                 mb.AddTriangle(m, P(a0, z), P(a1, z), HangarMetal * 0.9f);
-                mb.AddTriangle(m, P(a1, z), P(a0, z), HangarMetal * 0.9f);
+                // (una faccia sola: le facce si vedono da entrambi i lati, due sovrapposte sfarfallano)
             }
         }
         // Porte scorrevoli aperte, accostate ai fianchi, e la fascia col numero sopra l'apertura
         foreach (float sx in new[] { -1f, 1f })
             mb.AddBox(new Vector3(sx * (h.X - 1.1f), wall * 0.5f, h.Y + 0.15f), new Vector3(2f, wall, 0.12f), HangarDoor);
-        mb.AddBox(new Vector3(0, wall + 0.05f, h.Y + 0.05f), new Vector3(h.X * 2f, 0.3f, 0.1f), MarkYellow);
+        mb.AddBox(new Vector3(0, wall + 0.05f, h.Y + 0.07f), new Vector3(h.X * 2f, 0.3f, 0.1f), MarkYellow); // (staccata dalla lunetta)
         glow.AddBox(new Vector3(0, H - 0.3f, 0), new Vector3(2.2f, 0.05f, 0.4f), new Vector3(0.95f, 0.97f, 1f)); // luce
         HangarInterior(mb, h, (int)(c.X * 10f));
         mb.EndObject(building: true);
@@ -192,34 +203,6 @@ public sealed partial class Zone
         mb.Transform = glow.Transform = _apFrame;
     }
 
-    /// <summary>Il terminal: basso e lungo, vetrate a nastro, tetto piano con la fascia blu, la pensilina sull'ingresso.</summary>
-    private void AirTerminal(MeshBuilder mb, MeshBuilder glow)
-    {
-        var (c, h) = Airport.Terminal;
-        const float H = 3.6f;
-        AirBox(c, h, 0f, H + 0.4f);
-        if (!Mine(c)) return;
-        mb.Transform = glow.Transform = Matrix4x4.CreateTranslation(c.X, 0f, c.Y) * _apFrame;
-        mb.BeginObject();
-        glow.BeginObject();
-        var wall = new Vector3(0.90f, 0.90f, 0.86f);
-        mb.AddBox(new Vector3(0, H * 0.5f, 0), new Vector3(h.X * 2f, H, h.Y * 2f), wall);
-        mb.AddBox(new Vector3(0, H + 0.2f, 0), new Vector3(h.X * 2f + 0.3f, 0.4f, h.Y * 2f + 0.3f), GarageBand);
-        foreach (float sz in new[] { -1f, 1f })
-        {
-            // Vetrate: accese di notte
-            glow.AddBox(new Vector3(0, H * 0.55f, sz * (h.Y + 0.02f)), new Vector3(h.X * 2f - 1.2f, 1.4f, 0.04f), LitWindow);
-            mb.AddBox(new Vector3(0, H * 0.55f - 0.75f, sz * (h.Y + 0.03f)), new Vector3(h.X * 2f - 1.2f, 0.08f, 0.05f), Dark);
-        }
-        // Ingresso verso il parcheggio (-Z), con la pensilina
-        mb.AddBox(new Vector3(0, 1.1f, -h.Y - 0.04f), new Vector3(2.4f, 2.2f, 0.08f), Glass);
-        mb.AddBox(new Vector3(0, 2.6f, -h.Y - 1.2f), new Vector3(5f, 0.15f, 2.4f), GarageBand);
-        foreach (float sx in new[] { -2.2f, 2.2f })
-            mb.AddBox(new Vector3(sx, 1.3f, -h.Y - 2.2f), new Vector3(0.15f, 2.6f, 0.15f), Pole);
-        mb.EndObject(building: true);
-        glow.EndObject(new Vector3(-h.X, 0f, -h.Y), new Vector3(h.X, H, h.Y), building: true);
-        mb.Transform = glow.Transform = _apFrame;
-    }
 
     /// <summary>La torre di controllo: fusto ottagonale, la cabina a vetri sporgente in cima, l'antenna col faro rosso.</summary>
     private void AirTower(MeshBuilder mb, MeshBuilder glow)

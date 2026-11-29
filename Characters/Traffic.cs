@@ -45,7 +45,7 @@ public sealed class Traffic : IDisposable
     // Liberarsi da un ostacolo: dopo UnstickAfter s ferme, retro a BackSpeed e poi avanti a ManeuverSpeed
     private const float UnstickAfter = 1.5f, BackSpeed = 1.4f, ManeuverSpeed = 2.2f;
 
-    private static readonly Vector3[] Paints =
+    public static readonly Vector3[] Paints =
     [
         new(0.22f, 0.42f, 0.85f),  // blu
         new(0.95f, 0.78f, 0.22f),  // giallo

@@ -405,6 +405,24 @@ public sealed partial class Game
         _hud.Flush(fb.X, fb.Y);
     }
 
+    /// <summary>
+    /// Le auto nel parcheggio dell'aeroporto: auto vere, come quelle del traffico (stesse carrozzerie e colori), ferme e
+    /// spente negli stalli. Ci si sale come nelle proprie auto lasciate in giro (E accanto alla portiera).
+    /// </summary>
+    private void SpawnAirportCars()
+    {
+        if (Airport.Current is not { } ap) return;
+        var styles = new[] { BodyStyle.Hatch, BodyStyle.Hatch, BodyStyle.Wagon, BodyStyle.Sport };
+        int i = 0;
+        foreach (var (pos, yaw) in ap.ParkedCars())
+        {
+            int h = (int)(Noise.Hash01((int)pos.X, (int)pos.Z, 7) * 1000f);
+            var car = new Car(_gl, pos, yaw, Traffic.Paints[h % Traffic.Paints.Length], styles[(h / 7 + i++) % styles.Length]) { EngineOn = false };
+            _parked.Add(car);
+            _lotCars.Add(car);
+        }
+    }
+
     /// <summary>Nel titolo: dentro l'officina, o fermi davanti al suo ingresso.</summary>
     private string GarageHint()
     {

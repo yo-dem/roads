@@ -111,6 +111,7 @@ public sealed partial class Game : IDisposable
     // si possono urtare e riprendere con E. Le più lontane, oltre un certo numero, vengono rimosse.
     private readonly List<Car> _parked = new();
     private const int MaxParked = 5;
+    private readonly HashSet<Car> _lotCars = new(); // auto parcheggiate dal gioco (aeroporto): non contano per MaxParked
     private const float StealSpeed = 2.5f; // si ruba solo un'auto che va piano (o è ferma)
     private readonly List<Car> _owned = new();
     private int _stealStep; // test del furto
@@ -352,6 +353,7 @@ public sealed partial class Game : IDisposable
         _skids = new SkidMarks(_gl);
         start.Y = _world.GroundHeight(start);
         _player = new Car(_gl, start, startYaw);
+        SpawnAirportCars();
         _kid = new Villager(_gl, start, 0f, character); // seduto in auto finché non si scende
     }
 
@@ -383,6 +385,7 @@ public sealed partial class Game : IDisposable
         _player.Dispose();
         foreach (var car in _parked) car.Dispose();
         _parked.Clear();
+        _lotCars.Clear();
         _owned.Clear();
         _kid.Dispose();
 
@@ -1596,6 +1599,7 @@ public sealed partial class Game : IDisposable
             if (bestCar != _player)
             {
                 _parked.Remove(bestCar);
+                _lotCars.Remove(bestCar); // (presa: ora è un'auto del giocatore come le altre)
                 _parked.Add(_player);
                 _player = bestCar;
             }
@@ -2068,9 +2072,9 @@ public sealed partial class Game : IDisposable
     /// <summary>Troppe auto lasciate in giro: la più lontana viene rimossa (portata via dal carro attrezzi).</summary>
     private void TrimParked()
     {
-        while (_parked.Count > MaxParked)
+        while (_parked.Count(c => !_lotCars.Contains(c)) > MaxParked)
         {
-            var far = _parked.MaxBy(c => Vector3.DistanceSquared(c.Position, ActivePos))!;
+            var far = _parked.Where(c => !_lotCars.Contains(c)).MaxBy(c => Vector3.DistanceSquared(c.Position, ActivePos))!;
             _parked.Remove(far);
             far.Dispose();
         }
