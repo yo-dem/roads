@@ -31,7 +31,8 @@ public sealed class Trains : IDisposable
         public float Speed, Dwell;
         public int NextStop;
         public int At = -1;         // stazione dove il treno è fermo (-1 in viaggio)
-        public float Stuck;         // dopo uno schianto: secondi in cui resta fermo, bloccato
+        public float Stuck;         // dopo uno scontro frontale: secondi in cui resta fermo, bloccato
+        public bool Shoved;         // spinto da un tamponamento: torna piano alla sua velocità (non frena di colpo)
     }
 
     private readonly List<Consist> _consists = new();
@@ -320,10 +321,32 @@ public sealed class Trains : IDisposable
     /// <summary>Entro questa distanza dal punto di fermata, fermi, le porte si aprono.</summary>
     private const float DoorWindow = 4f;
 
-    /// <summary>Velocità di avvicinamento oltre la quale prendere il treno davanti è uno schianto (circa 14 km/h).</summary>
-    private const float CrashSpeed = 2f;
-    /// <summary>Secondi in cui i due treni restano fermi dopo lo schianto.</summary>
+    /// <summary>Retromarcia: piano (circa 25 km/h al massimo) e con un'accelerazione dolce.</summary>
+    private const float ReverseAccel = 0.8f;
+    public const float MaxReverseSpeed = 3.5f;
+    /// <summary>Secondi in cui i due treni restano fermi dopo uno scontro frontale.</summary>
     private const float StuckTime = 6f;
+    /// <summary>Spinto oltre la sua velocità di servizio, un treno torna a quella piano (unità/s²).</summary>
+    private const float ShoveDecay = 1.1f;
+
+    /// <summary>
+    /// Il treno preso viene spinto: va alla velocità <paramref name="speed"/> (anche all'indietro, se lo si spinge
+    /// in retromarcia), lasciando la stazione se era fermo lì; poi torna da solo alla sua velocità normale.
+    /// </summary>
+    private static void Shove(Consist t, float speed)
+    {
+        t.Speed = speed;
+        t.Shoved = true;
+        EndDwell(t);
+    }
+
+    /// <summary>Un treno fermo in stazione che viene urtato riparte: porte chiuse, la sosta è finita.</summary>
+    private static void EndDwell(Consist t)
+    {
+        if (t.Dwell <= 0f) return;
+        t.Dwell = 0f;
+        t.At = -1;
+    }
 
     private (Vector2 At, Vector2 Dir, float Strength)? _crash;
 
@@ -348,6 +371,17 @@ public sealed class Trains : IDisposable
         ahead.Speed = 0f;
         ahead.At = -1;
         ahead.Dwell = wait;
+    }
+
+    /// <summary>Test: il treno dietro a quello su cui si viaggia arriva lanciato, col muso a <paramref name="dist"/> unità dalla coda.</summary>
+    public void PlaceBehindForTest(float dist)
+    {
+        if (_consists.Count < 2) return;
+        var behind = _consists[(_ride + _consists.Count - 1) % _consists.Count];
+        behind.Head = _rail.Wrap(Ride.Head - TrainLength - dist);
+        behind.Speed = _maxSpeed;
+        behind.At = -1;
+        behind.Dwell = 0f;
     }
 
     /// <summary>Il treno su cui si viaggia è bloccato dopo uno schianto (secondi che mancano, 0 se no).</summary>
@@ -394,9 +428,10 @@ public sealed class Trains : IDisposable
     }
 
     /// <summary>
-    /// Il treno guidato dal giocatore: accelera, frena o va per inerzia, senza superare la velocità massima. Non lo
-    /// ferma nessuno (né le stazioni né il treno davanti, che però non si attraversa: ci si ferma contro). Fermo
-    /// accanto a una banchina, le porte si aprono e restano aperte finché non si riparte.
+    /// Il treno guidato dal giocatore: accelera, frena o va per inerzia, senza superare la velocità massima; fermo,
+    /// tenendo il freno va in retromarcia (piano), come un'auto. Non lo ferma nessuno: le stazioni no, e il treno
+    /// davanti (o, in retromarcia, quello dietro) si tampona e lo si spinge via; ci si ferma solo in uno scontro
+    /// frontale. Fermo accanto a una banchina, le porte si aprono e restano aperte finché non si riparte.
     /// </summary>
     private void DriveConsist(int k, float dt)
     {
@@ -404,50 +439,80 @@ public sealed class Trains : IDisposable
         float v = t.Speed;
         if (t.Stuck > 0f)
         {
-            // Dopo lo schianto si resta bloccati un po', qualunque comando si dia
+            // Dopo lo scontro frontale si resta bloccati un po', qualunque comando si dia
             t.Stuck -= dt;
             v = 0f;
         }
-        else if (DriveInput > 0.1f) v += DriveAccel * DriveInput * dt;
-        else if (DriveInput < -0.1f) v -= DriveBrake * -DriveInput * dt;
-        else v -= Coast * dt;
-        v = Math.Clamp(v, 0f, MaxDriveSpeed);
+        else if (DriveInput > 0.1f)
+            v += (v < -0.05f ? DriveBrake : DriveAccel) * DriveInput * dt;         // avanti (o frena la retromarcia)
+        else if (DriveInput < -0.1f)
+            v -= (v > 0.05f ? DriveBrake : ReverseAccel) * -DriveInput * dt;       // frena (fermi: retromarcia)
+        else
+            v = v > 0f ? MathF.Max(0f, v - Coast * dt) : MathF.Min(0f, v + Coast * dt);
+        v = Math.Clamp(v, -MaxReverseSpeed, MaxDriveSpeed);
+
         if (_consists.Count > 1)
         {
-            // Il treno davanti: piano lo si tocca e lo si spinge (le velocità si dividono, come due masse uguali, e
-            // finché si spinge si resta attaccati); forte è uno schianto: botta, scintille, entrambi fermi e bloccati
+            // Avanti: si tampona il treno davanti. Gli si imprime una spinta (prende la nostra velocità e un po' di
+            // più, poi torna piano alla sua) e si prosegue appena più lenti: nessuno si ferma
             var ahead = _consists[(k + 1) % _consists.Count];
             float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength));
-            if (gap < v * dt + 0.3f)
+            if (v > 0f && gap < v * dt + 0.3f)
             {
                 float closing = v - ahead.Speed;
-                if (closing > CrashSpeed)
+                if (closing > 0.05f)
                 {
-                    v = 0f;
-                    ahead.Speed = 0f;
-                    t.Stuck = ahead.Stuck = StuckTime;
-                    ahead.Head = _rail.Wrap(ahead.Head + MathF.Min(closing * 0.25f, 1.2f)); // il colpo lo spinge avanti
-                    if (ahead.Dwell > 0f) ahead.Dwell = MathF.Max(ahead.Dwell, StuckTime);
-                    _crash = (_rail.At(t.Head), _rail.Tangent(t.Head), closing);
-                }
-                else if (closing > 0f)
-                {
-                    // Spinta: chi è davanti prende la velocità comune e viene portato avanti, a contatto
-                    float common = (v + ahead.Speed) * 0.5f;
-                    if (closing > 0.6f) _crash = (_rail.At(t.Head), _rail.Tangent(t.Head), closing * 0.3f); // colpetto
-                    v = common;
-                    ahead.Speed = MathF.Max(ahead.Speed, common);
+                    Shove(ahead, ahead.Speed + closing * 1.15f);
+                    v -= closing * 0.35f;
+                    if (closing > 0.6f) _crash = (_rail.At(t.Head), _rail.Tangent(t.Head), closing * 0.6f);
                 }
                 float touch = _rail.Ahead(_rail.Wrap(t.Head + v * dt), _rail.Wrap(ahead.Head - TrainLength));
                 if (touch < 0.3f || touch > _rail.Length - 1f)
                     ahead.Head = _rail.Wrap(t.Head + v * dt + 0.3f + TrainLength);
             }
+
+            // Indietro: la nostra coda contro il muso del treno dietro. Se quello viene avanti è uno scontro frontale
+            // (botta forte, entrambi fermi e bloccati); se è fermo o quasi, lo si spinge indietro e si prosegue
+            var behind = _consists[(k + _consists.Count - 1) % _consists.Count];
+            float back = _rail.Ahead(behind.Head, _rail.Wrap(t.Head - TrainLength));
+            if (back < (MathF.Max(-v, 0f) + MathF.Max(behind.Speed, 0f)) * dt + 0.3f)
+            {
+                float closing = behind.Speed - v;
+                if (v >= -0.05f)
+                {
+                    // Fermi o in avanti, è il treno dietro a tamponare noi: la spinta la prendiamo noi, lui prosegue
+                    if (closing > 0.05f)
+                    {
+                        v += closing * 1.15f;
+                        behind.Speed -= closing * 0.35f;
+                        behind.Shoved = true;
+                        if (closing > 0.6f) _crash = (_rail.At(_rail.Wrap(t.Head - TrainLength)), _rail.Tangent(t.Head), closing * 0.6f);
+                    }
+                }
+                else if (behind.Speed > 0.3f && closing > 0.05f)
+                {
+                    v = 0f;
+                    behind.Speed = 0f;
+                    t.Stuck = behind.Stuck = StuckTime;
+                    EndDwell(behind);
+                    _crash = (_rail.At(_rail.Wrap(t.Head - TrainLength)), -_rail.Tangent(t.Head), closing);
+                }
+                else if (closing > 0.05f)
+                {
+                    Shove(behind, behind.Speed - closing * 1.15f);
+                    v += closing * 0.35f;
+                    if (closing > 0.6f) _crash = (_rail.At(_rail.Wrap(t.Head - TrainLength)), -_rail.Tangent(t.Head), closing * 0.6f);
+                }
+                float touch = _rail.Ahead(behind.Head, _rail.Wrap(t.Head + v * dt - TrainLength));
+                if (touch < 0.3f || touch > _rail.Length - 1f)
+                    behind.Head = _rail.Wrap(t.Head + v * dt - TrainLength - 0.3f);
+            }
         }
         t.Speed = v;
         t.Head = _rail.Wrap(t.Head + v * dt);
 
-        // Porte: fermi accanto a una banchina si aprono (e chi è a terra può salire), ripartendo si chiudono
-        if (v < 0.05f && DriveInput <= 0.1f)
+        // Porte: fermi (senza comandi) accanto a una banchina si aprono, ripartendo in un senso o nell'altro si chiudono
+        if (MathF.Abs(v) < 0.05f && MathF.Abs(DriveInput) <= 0.1f)
         {
             if (t.At < 0)
                 for (int i = 0; i < _rail.Stations.Count; i++)
@@ -519,9 +584,12 @@ public sealed class Trains : IDisposable
                 float gap = _rail.Ahead(t.Head, _rail.Wrap(ahead.Head - TrainLength)) - Headway;
                 allowed = MathF.Min(allowed, MathF.Sqrt(2f * Decel * MathF.Max(gap, 0f)));
             }
-            // (lasciato dal giocatore più veloce del consentito: frena deciso, non si ferma di colpo)
+            // Più veloce del consentito: se è la spinta di un tamponamento e la strada è libera torna piano alla sua
+            // velocità; se deve fermarsi (stazione, treno davanti) frena deciso. Spinto all'indietro riparte in avanti
             float target = MathF.Min(t.Speed + Accel * dt, allowed);
-            t.Speed = target >= t.Speed ? target : MathF.Max(target, t.Speed - DriveBrake * dt);
+            float brake = t.Shoved && allowed >= _maxSpeed - 0.01f ? ShoveDecay : DriveBrake;
+            t.Speed = target >= t.Speed ? target : MathF.Max(target, t.Speed - brake * dt);
+            if (t.Shoved && t.Speed <= allowed + 0.01f && t.Speed >= 0f) t.Shoved = false;
             t.Head = _rail.Wrap(t.Head + t.Speed * dt);
         }
 
@@ -531,7 +599,9 @@ public sealed class Trains : IDisposable
             float s = _rail.Crossings[i].S;
             _closed[i] = _time < _forceClosed[i];
             foreach (var t in _consists)
-                if (_rail.Ahead(t.Head, s) < WarnAhead + t.Speed * 2f || _rail.Ahead(s, t.Head) < TrainLength + 4f) _closed[i] = true;
+                if (_rail.Ahead(t.Head, s) < WarnAhead + t.Speed * 2f || _rail.Ahead(s, t.Head) < TrainLength + 4f
+                    || (t.Speed < -0.05f && _rail.Ahead(s, t.Head) < TrainLength + WarnAhead * 0.5f - t.Speed * 2f)) // (in retromarcia: la coda)
+                    _closed[i] = true;
             _armAngle[i] = MathF.Max(0f, MathF.Min(1f, _armAngle[i] + (_closed[i] ? -1f : 1f) * ArmSpeed * dt / 1.4f));
             // Sbarre rotte: tornano dopo un po', quando il giocatore è lontano
             for (int k = 0; k < 2; k++)

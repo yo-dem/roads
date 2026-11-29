@@ -58,6 +58,7 @@ public sealed class DebugOptions
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
     public float? TrainAhead;      // con Driver: il treno davanti fermo a questa distanza (test del tamponamento)
+    public float? TrainBehind;     // con Driver: il treno dietro arriva lanciato da questa distanza (test della retromarcia)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
     public List<(Vector2 Move, float Until)> Moves { get; } = new(); // WASD simulati: X = A/D, Y = S/W (test)
     public List<(float PixelsPerSecond, float Until)> MouseSteer { get; } = new(); // mouse simulato in auto (test)
@@ -704,6 +705,7 @@ public sealed partial class Game : IDisposable
                     _driving = true;
                     _trains.TakeControl();
                     if (_debug.TrainAhead is { } dist) _trains.PlaceAheadForTest(dist, 20f);
+                    if (_debug.TrainBehind is { } back) _trains.PlaceBehindForTest(back);
                 }
                 _cabinTilt = CabinTiltRest;
                 _kid.SizeScale = Trains.InsideScale; // dentro si è più piccoli: la carrozza diventa grande
@@ -814,7 +816,7 @@ public sealed partial class Game : IDisposable
         // In treno la camera sta dietro la carrozza, larga come dietro l'auto (walk: false)
         _fov = Noise.Lerp(_fov, !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
         // In treno, dall'alto, la camera si allontana (di più quanto più si va forte): si vede il convoglio intero
-        float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(_trains.RideView.Speed * 0.7f, 10f) : 0f;
+        float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(MathF.Abs(_trains.RideView.Speed) * 0.7f, 10f) : 0f;
         _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
         _camera.Extra = _trainZoom;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
@@ -1822,7 +1824,7 @@ public sealed partial class Game : IDisposable
             Vector3 aim = center - new Vector3(dir.X, 0f, dir.Y) * 2f;
             _camera.Unfix();
             _camera.Update(dt, aim, chase: false, heading);
-            _camera.FollowFar(heading, Noise.Smooth(2f, 4f, _time - _manualYawAt) * Noise.Smooth(0.3f, 2f, speed), dt);
+            _camera.FollowFar(heading, Noise.Smooth(2f, 4f, _time - _manualYawAt) * Noise.Smooth(0.3f, 2f, speed), dt); // (in retromarcia resta com'è)
             return;
         }
 
@@ -1924,10 +1926,11 @@ public sealed partial class Game : IDisposable
         if (_driving && _trains != null)
         {
             // (un'unità del mondo è circa due metri)
-            int kmh = (int)MathF.Round(_trains.RideSpeed * 7.2f);
-            string doors = _trains.RideStuck > 0f ? $"bloccati dopo lo schianto ({_trains.RideStuck:F0} s)"
-                : _trains.StoppedAt is { } at ? $"fermi a {at.Name}, porte aperte" : _trains.RideSpeed < 0.05f ? "fermi" : "in marcia";
-            return $"  |  alla guida del treno: {kmh} km/h, {doors}  |  W accelera, S frena, E per alzarsi"
+            int kmh = (int)MathF.Round(MathF.Abs(_trains.RideSpeed) * 7.2f);
+            string doors = _trains.RideStuck > 0f ? $"bloccati dopo lo scontro frontale ({_trains.RideStuck:F0} s)"
+                : _trains.StoppedAt is { } at ? $"fermi a {at.Name}, porte aperte" : _trains.RideSpeed < -0.05f ? "in retromarcia"
+                : _trains.RideSpeed < 0.05f ? "fermi" : "in marcia";
+            return $"  |  alla guida del treno: {kmh} km/h, {doors}  |  W accelera, S frena (da fermi: retromarcia), E per alzarsi"
                    + (_farView ? ", 1 per tornare in cabina" : ", 2 per la visuale dall'alto");
         }
         string where = (_trains?.InLoco == true ? "locomotiva, " : $"carrozza {_trains?.RideCar}, ")
