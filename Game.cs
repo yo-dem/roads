@@ -56,6 +56,7 @@ public sealed class DebugOptions
     public bool AimPole;           // l'auto parte puntata contro il palo abbattibile più vicino (test)
     public bool AimBridge;         // l'auto parte davanti al ponte più vicino, puntata ad attraversarlo (test del salto)
     public bool AtGarage;          // l'auto parte ferma davanti all'officina più vicina (test del garage)
+    public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
@@ -539,6 +540,20 @@ public sealed partial class Game : IDisposable
         {
             ToggleOnFoot();
             _toggleIndex++;
+        }
+
+        if (_debug.AtAirport && _time > 0.3f && !_onFoot)
+        {
+            // Test: l'auto davanti al cancello dell'aeroporto, col muso verso dentro
+            _debug.AtAirport = false;
+            if (Airport.Current is { } ap)
+            {
+                var g = ap.World(Airport.GateX, Airport.MinZ - 5f);
+                var inward = ap.World(Airport.GateX, Airport.MinZ + 5f) - g;
+                var at = new Vector3(g.X, 0f, g.Y);
+                _player.Place(at with { Y = _world.GroundHeight(at) }, MathF.Atan2(inward.X, inward.Y));
+                Console.WriteLine($"Test: auto al cancello di {ap.Name}");
+            }
         }
 
         if (_debug.AtGarage && _time > 0.3f && !_onFoot)

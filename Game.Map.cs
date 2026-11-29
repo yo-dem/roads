@@ -304,6 +304,7 @@ public sealed partial class Game
         StationsAndTrains(ToScreen, Rot, w => Vector2.DistanceSquared(w, me2) < near * near, k, 0.8f);
         foreach (var g in Garages.Sites)
             if (Vector2.DistanceSquared(g.Center, me2) < near * near) GarageIcon(ToScreen(g.Center), k * 0.8f);
+        if (Airport.Current is { } apMini && Vector2.DistanceSquared(apMini.Center, me2) < near * near) AirportIcon(ToScreen(apMini.Center), k * 0.85f);
         _hud.Flush(fb.X, fb.Y, clip);
     }
 
@@ -356,6 +357,7 @@ public sealed partial class Game
                 g.Line(ToLayer(pts[i]), ToLayer(pts[i + 1]), width, color);
             }
         }
+        AirportOnMap(ToLayer, scale, p => Near(p) && Seen(p), (a, b, w, col) => g.Line(a, b, w, col));
         DrawRailway(ToLayer, k, p => Near(p) && Seen(p), (a, b, w, col) => g.Line(a, b, w, col));
         return g;
     }
@@ -502,6 +504,7 @@ public sealed partial class Game
             }
         }
 
+        AirportOnMap(ToScreen, scale, p => full || ToScreen(p).Y < edge - 6f * k, (a, b, w, c) => Seg(a, b, w, c));
         DrawRailway(ToScreen, k, p => full || ToScreen(p).Y < edge - 6f * k, (a, b, w, c) => Seg(a, b, w, c));
 
         // Punti di riferimento, cascine
@@ -524,6 +527,7 @@ public sealed partial class Game
         StationsAndTrains(ToScreen, d => d, w => full || ToScreen(w).Y < edge - 14f * k, k, 1.2f);
         foreach (var g in Garages.Sites)
             if (full || ToScreen(g.Center).Y < edge - 12f * k) GarageIcon(ToScreen(g.Center), k * 1.1f);
+        if (Airport.Current is { } apMap && (full || ToScreen(apMap.Center).Y < edge - 12f * k)) AirportIcon(ToScreen(apMap.Center), k * 1.2f);
 
         // Punto scelto: una puntina
         if (_waypoint is { } wp)
@@ -653,6 +657,37 @@ public sealed partial class Game
         foreach (float t in new[] { -3.2f, 1.6f })
             _hud.Line(c + h * t * k + s * 3.2f * k, c + h * t * k - s * 3.2f * k, 1.3f * k, Ink with { W = 0.7f });
         _hud.Disc(c + h * 8.5f * k, 1.6f * k, 8, White); // il faro
+    }
+
+    /// <summary>
+    /// L'aeroporto sulle mappe: il piazzale e le tre piste come strisce grigie (con la mezzeria bianca), in proporzione.
+    /// <paramref name="show"/> dice se un punto del mondo va disegnato, <paramref name="seg"/> disegna un tratto.
+    /// </summary>
+    private static void AirportOnMap(Func<Vector2, Vector2> toScreen, float scale, Func<Vector2, bool> show, Action<Vector2, Vector2, float, Vector4> seg)
+    {
+        if (Airport.Current is not { } ap || !show(ap.Center)) return;
+        var asphalt = new Vector4(0.36f, 0.37f, 0.40f, 1f);
+        var apron = new Vector4(0.62f, 0.62f, 0.60f, 1f);
+        var (amin, amax) = Airport.Apron;
+        float midZ = (amin.Y + amax.Y) * 0.5f;
+        seg(toScreen(ap.World(amin.X, midZ)), toScreen(ap.World(amax.X, midZ)), (amax.Y - amin.Y) * scale, apron);
+        foreach (var (c, a, len, w) in Airport.Runways)
+        {
+            Vector2 u = new Vector2(MathF.Cos(a), MathF.Sin(a)) * len * 0.5f;
+            Vector2 p = toScreen(ap.World(c - u)), q = toScreen(ap.World(c + u));
+            seg(p, q, MathF.Max(w * scale, 3f), asphalt);
+            seg(p, q, MathF.Max(w * scale * 0.12f, 0.8f), new Vector4(0.95f, 0.95f, 0.95f, 0.9f));
+        }
+    }
+
+    /// <summary>Simbolo dell'aeroporto: tondo azzurro bordato di scuro con un aereo bianco visto dall'alto.</summary>
+    private void AirportIcon(Vector2 s, float k)
+    {
+        _hud.Disc(s, 9.5f * k, 20, Ink);
+        _hud.Disc(s, 8f * k, 20, new Vector4(0.22f, 0.55f, 0.85f, 1f));
+        _hud.Line(s + new Vector2(0f, -5.5f) * k, s + new Vector2(0f, 5.5f) * k, 2.2f * k, White);   // fusoliera
+        _hud.Line(s + new Vector2(-5.5f, -0.5f) * k, s + new Vector2(5.5f, -0.5f) * k, 2f * k, White); // ali
+        _hud.Line(s + new Vector2(-2.4f, 4.4f) * k, s + new Vector2(2.4f, 4.4f) * k, 1.6f * k, White); // coda
     }
 
     private static readonly Vector4 GarageYellow = new(0.98f, 0.80f, 0.16f, 1f);

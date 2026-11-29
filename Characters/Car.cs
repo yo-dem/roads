@@ -412,6 +412,7 @@ public sealed class Car : IDisposable
         Ground ground;
         if (Terrain.BiomeAt(Position.X, Position.Z) == Biome.Snowy) ground = Ground.Snow; // la neve, dappertutto lassù
         else if (world.BridgeUnder(Position) != null) ground = Ground.Paved;
+        else if (Airport.Current?.Paved(new Vector2(Position.X, Position.Z)) == true) ground = Ground.Paved; // piste e piazzale
         else ground = world.SurfaceAt(Position) switch
         {
             RoadKind.Dirt => Ground.Dirt,

@@ -247,6 +247,7 @@ public sealed partial class Railway
                 float c = MathF.Abs(radii[k] - R * 0.74f) * 0.3f;
                 if (map.Sample(p.X, p.Y).Land < 0.95f) c += 1e5f;
                 if (Terrain.RiverDistance(p.X, p.Y) < Zone.RiverHalf + 6f) c += 1e5f;
+                if (Airport.Keepout(p.X, p.Y, 8f)) c += 1e5f; // mai attraverso l'aeroporto
                 foreach (var l in map.Landmarks)
                     if (Vector2.Distance(p, l.Pos) < l.Radius + 7f) c += 1e5f;
                 foreach (var n in nodes)

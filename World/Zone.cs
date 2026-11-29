@@ -194,6 +194,7 @@ public sealed partial class Zone : IDisposable
             // Niente falò in paese, in riva al mare o accanto ai punti di riferimento
             if (Terrain.Urban(WX(x), WZ(z)) > 0.15f || Terrain.Height(WX(x), WZ(z)) < 0.05f) continue;
             if (NearLandmark(x, z, 3f)) continue;
+            if (Reserved(WX(x), WZ(z), 3f)) continue; // (né sui binari né nell'aeroporto)
             _clearings.Add((x, z, 1.7f));
             return;
         }
@@ -840,7 +841,7 @@ public sealed partial class Zone : IDisposable
             if (RiverDistance(x, z) < RiverHalf + 0.5f + r) return false;
             if (HeightLocal(x, z) < WaterY + 0.3f) return false; // niente alberi in mare
             if (NearLandmark(x, z, r + 0.5f)) return false;
-            if (Railway.Current.Keepout(WX(x), WZ(z), r)) return false;
+            if (Reserved(WX(x), WZ(z), r)) return false;
             foreach (var c in _clearings)
                 if (MathF.Sqrt((x - c.X) * (x - c.X) + (z - c.Z) * (z - c.Z)) < c.R + r + 0.3f) return false;
             foreach (var p in placed)
@@ -918,6 +919,7 @@ public sealed partial class Zone : IDisposable
         // Prima le costruzioni (case, palazzi, lampioni, cascine): la vegetazione riempie quel che resta
         BuildStations(mb, glow, rng, placed);
         BuildGarages(mb, glow, placed);
+        BuildAirport(mb, glow);
         StreetFurniture(mb, rng, placed);
         StationSigns(mb, placed);
         TrafficSignals(mb, placed);

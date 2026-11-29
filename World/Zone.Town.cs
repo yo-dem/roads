@@ -78,6 +78,10 @@ public sealed partial class Zone
     private static readonly Vector3 BarnRed = new(0.66f, 0.24f, 0.18f);
     private static readonly Vector3 Hay = new(0.90f, 0.76f, 0.34f);
 
+    /// <summary>Il punto (mondo) è riservato: fascia della ferrovia e stazioni, o aeroporto. Lì non nasce niente.</summary>
+    public static bool Reserved(float x, float z, float margin = 0f) =>
+        Railway.Current.Keepout(x, z, margin) || Airport.Keepout(x, z, margin);
+
     /// <summary>Il punto locale sta dentro il pezzo, con un margine?</summary>
     private static bool InZone(Vector3 p, float margin) => MathF.Abs(p.X) <= Half - margin && MathF.Abs(p.Z) <= Half - margin;
 
@@ -222,7 +226,7 @@ public sealed partial class Zone
             float side = k % 2 == 0 ? 1f : -1f;
             Vector3 perp = new Vector3(-dir.Z, 0, dir.X) * side;
             Vector3 p = c + perp * (e.HalfWidth + Terrain.WalkWidth - 0.25f);
-            if (HeightLocal(p.X, p.Z) < WaterY + 0.12f || !InZone(p, 0.5f) || Railway.Current.Keepout(WX(p.X), WZ(p.Z))) continue;
+            if (HeightLocal(p.X, p.Z) < WaterY + 0.12f || !InZone(p, 0.5f) || Reserved(WX(p.X), WZ(p.Z))) continue;
             if (PathDistance(p.X, p.Z) < PathHalf + 0.2f) continue; // sulla carreggiata di un'altra via
             p.Y = HeightLocal(p.X, p.Z) + PathRaise + Terrain.WalkRaise;
 
@@ -259,7 +263,7 @@ public sealed partial class Zone
             if (MathF.Abs(p.X) > Half - 0.6f || MathF.Abs(p.Y) > Half - 0.6f) return false;
             if (PathDistance(p.X, p.Y) < PathHalf + Terrain.WalkWidth + 0.1f) return false;
             if (RiverDistance(p.X, p.Y) < RiverHalf + 1.5f) return false;
-            if (Railway.Current.Keepout(WX(p.X), WZ(p.Y))) return false; // fascia della ferrovia e stazioni
+            if (Reserved(WX(p.X), WZ(p.Y))) return false; // fascia della ferrovia e stazioni
             if (HeightLocal(p.X, p.Y) < WaterY + 0.12f) return false; // in città il terreno è spianato a quota ~0
         }
         foreach (var l in GameMap.Current.Landmarks)

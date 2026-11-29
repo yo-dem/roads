@@ -211,7 +211,7 @@ public sealed partial class Zone
                 {
                     if (s < from) continue;
                     var p = EdgeLocal(e, s, 0f);
-                    if (!InZone(p, 0.5f) || Railway.Current.Keepout(WX(p.X), WZ(p.Z))) continue;
+                    if (!InZone(p, 0.5f) || Reserved(WX(p.X), WZ(p.Z))) continue;
                     p.Y = HeightLocal(p.X, p.Z) + PathRaise + 0.12f;
                     mb.BeginObject();
                     Props.RoundTree(mb, rng, p, 0.5f + rng.NextSingle() * 0.12f, AvenueLeaves);
@@ -244,7 +244,7 @@ public sealed partial class Zone
     /// </summary>
     private void Sign(MeshBuilder mb, List<(float X, float Z, float R)> placed, Vector3 p, Vector2 travel, bool oneWay)
     {
-        if (!InZone(p, 0.3f) || HeightLocal(p.X, p.Z) < WaterY + 0.2f || Railway.Current.Keepout(WX(p.X), WZ(p.Z))) return;
+        if (!InZone(p, 0.3f) || HeightLocal(p.X, p.Z) < WaterY + 0.2f || Reserved(WX(p.X), WZ(p.Z))) return;
         p.Y = HeightLocal(p.X, p.Z) + PathRaise + Terrain.WalkRaise;
         float yaw = MathF.Atan2(travel.X, travel.Y); // +Z locale del cartello = verso di marcia
         Matrix4x4 old = mb.Transform;

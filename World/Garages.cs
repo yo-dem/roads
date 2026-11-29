@@ -151,7 +151,7 @@ public static class Garages
         {
             if (net.Distance(p.X, p.Y) < Zone.PathHalf + Terrain.WalkWidth + 0.2f) return false;
             if (Terrain.RiverDistance(p.X, p.Y) < Zone.RiverHalf + 2f) return false;
-            if (Railway.Current.Keepout(p.X, p.Y, 2f)) return false;
+            if (Zone.Reserved(p.X, p.Y, 2f)) return false;
             if (Terrain.Height(p.X, p.Y) < Zone.WaterY + 0.2f) return false;
             foreach (var n in net.Nodes)
                 if (n.IsHub && Vector2.Distance(n.Pos, p) < n.HubRadius + 1.5f) return false;

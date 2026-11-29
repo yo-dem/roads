@@ -482,6 +482,7 @@ public sealed partial class Railway
                     if (river < Zone.RiverHalf + 8f) c += 6f; // il fiume si scavalca, ma di traverso e una volta
                     foreach (var l in map.Landmarks)
                         if (Vector2.Distance(p, l.Pos) < l.Radius + 12f) c = float.PositiveInfinity;
+                    if (Airport.Keepout(p.X, p.Y, 10f)) c = float.PositiveInfinity; // mai attraverso l'aeroporto
                     foreach (var t in towns)
                     {
                         float d = Vector2.Distance(p, t.Pos);

@@ -59,6 +59,7 @@ public sealed class RoadBuilder
                 _urban[c] = net.Urban(p.X, p.Y);
                 // Rumore a grana larga: le strade di campagna scelgono "valli" e "dossi" e serpeggiano
                 _cost[c] = 1f + 1.3f * Terrain.ValueNoise(p.X / 46f, p.Y / 46f, 91) + 0.4f * Terrain.ValueNoise(p.X / 13f, p.Y / 13f, 92);
+                if (Airport.Keepout(p.X, p.Y, 3f)) _blocked[c] = true; // (le strade girano attorno all'aeroporto)
                 foreach (var l in map.Landmarks)
                     if (Vector2.Distance(p, l.Pos) < l.Radius + 2.5f) _blocked[c] = true;
             }
@@ -77,6 +78,7 @@ public sealed class RoadBuilder
         b.BuildRing(villages, hub);
         b.BuildFarms();
         b.ConnectLandmarks();
+        b.ConnectAirport();
         b.PruneDeadEnds();
         b.FindBridges();
         net.Finish();
@@ -853,6 +855,7 @@ public sealed class RoadBuilder
             if (_net.Settlements.Any(s => Vector2.Distance(p, s.Pos) < s.Radius + 40f)) continue;
             if (Terrain.RiverDistance(p.X, p.Y) < 22f) continue;
             if (_map.Landmarks.Any(l => Vector2.Distance(p, l.Pos) < l.Radius + 28f)) continue;
+            if (Airport.Keepout(p.X, p.Y, 30f)) continue;
             if (_net.Farms.Any(f => Vector2.Distance(p, f.Yard) < 130f)) continue;
             if (NearestEdge(p) is { } near && near.Dist < 32f) continue;
 
@@ -906,6 +909,27 @@ public sealed class RoadBuilder
             if (start.Degree == 0) { _net.Nodes.Remove(start); continue; }
             start.Destination = true;
         }
+    }
+
+    /// <summary>
+    /// La strada d'accesso all'aeroporto: una via asfaltata dal cancello (davanti alla recinzione) alla strada più vicina.
+    /// Il capolinea è una destinazione: non si pota.
+    /// </summary>
+    private void ConnectAirport()
+    {
+        if (Airport.Current is not { } ap) return;
+        var gate = ap.World(Airport.GateX, Airport.MinZ - 6f);
+        int comp = _nextComp++;
+        var start = NewNode(gate, comp);
+        var route = Route(gate, c => _occ[c] >= 0 && _occ[c] != comp, null, comp);
+        if (route == null || AddRoad(route, start, RoadKind.Street, comp, snapEnd: true) == null || start.Degree == 0)
+        {
+            _net.Nodes.Remove(start);
+            Console.WriteLine("Aeroporto: nessuna strada per arrivarci");
+            return;
+        }
+        start.Destination = true;
+        Console.WriteLine($"  strada per l'aeroporto: {route.Count * Step:F0} unità");
     }
 
     /// <summary>Toglie i vicoli ciechi che non portano a niente (finché ce ne sono) e i nodi rimasti soli.</summary>

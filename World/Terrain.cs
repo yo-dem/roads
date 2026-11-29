@@ -87,6 +87,7 @@ public static class Terrain
             float d = Vector2.Distance(new Vector2(x, z), l.Pos);
             if (d < l.Radius + 4f) h = Noise.Lerp(l.BaseY, h, Noise.Smooth(l.Radius, l.Radius + 4f, d));
         }
+        h = Airport.Flatten(x, z, h); // l'aeroporto è in piano
         h = Noise.Lerp(SeaFloor, h, Noise.Smooth(0.36f, 0.56f, s.Land));
         float river = 1f - Noise.Smooth(Zone.RiverHalf - 0.9f, Zone.RiverHalf + 0.3f, RiverDistance(x, z));
         return Noise.Lerp(h, -0.9f, river);

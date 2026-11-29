@@ -203,6 +203,8 @@ public sealed class GameMap
             else Console.WriteLine($"Mappa: nessun posto libero per '{def.Name}', ignorato");
         }
 
+        // L'aeroporto, alla periferia della città: prima delle strade, che così gli girano attorno
+        Airport.Place(net, map);
         // 3. Le strade, tracciate dal gioco
         RoadBuilder.Build(net, map);
         // La ferrovia, dopo le strade: l'anello della città o la linea dell'isola
