@@ -209,6 +209,7 @@ public sealed class GameMap
         Railway.Current = map.RailLine ? Railway.BuildLine(net, map) : Railway.Build(net, map);
         Railway.Current.ComputeDeck(); // le quote della sopraelevata (il terreno lungo il binario dipende dal binario)
         RoadBuilder.ConnectStations(net, map, Railway.Current); // e una via che porta a ogni stazione
+        Garages.Place(net, map); // le officine del meccanico, nei paesi e in città
         var gaps = net.FindGaps();
         if (gaps.Count > 0)
         {

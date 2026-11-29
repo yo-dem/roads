@@ -55,6 +55,7 @@ public sealed class DebugOptions
     public Roads.Characters.BodyStyle? BodyStyle; // il traffico ha solo questa carrozzeria (test)
     public bool AimPole;           // l'auto parte puntata contro il palo abbattibile più vicino (test)
     public bool AimBridge;         // l'auto parte davanti al ponte più vicino, puntata ad attraversarlo (test del salto)
+    public bool AtGarage;          // l'auto parte ferma davanti all'officina più vicina (test del garage)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
@@ -528,6 +529,19 @@ public sealed partial class Game : IDisposable
             _toggleIndex++;
         }
 
+        if (_debug.AtGarage && _time > 0.3f && !_onFoot)
+        {
+            // Test: l'auto ferma davanti all'ingresso dell'officina più vicina, col muso verso la saracinesca
+            _debug.AtGarage = false;
+            var me = new Vector2(_player.Position.X, _player.Position.Z);
+            if (Garages.Sites.MinBy(g => Vector2.DistanceSquared(g.Center, me)) is { } garage)
+            {
+                var at = new Vector3(garage.Door.X, 0f, garage.Door.Y);
+                _player.Place(at with { Y = _world.GroundHeight(at) }, MathF.Atan2(-garage.Facing.X, -garage.Facing.Y));
+                Console.WriteLine($"Test: auto davanti a {garage.Name}");
+            }
+        }
+
         if (_debug.AimBridge && _time > 0.3f && !_onFoot)
         {
             // Test: l'auto sulla strada, 40 unità prima del ponte più vicino (rincorsa), puntata ad attraversarlo
@@ -759,6 +773,7 @@ public sealed partial class Game : IDisposable
             // Freno a mano (spazio): tirato in velocità con lo sterzo fa entrare in curva in derapata
             _player.Handbrake = _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake
                                 || (_time >= _debug.HandbrakeFrom && _time < _debug.HandbrakeUntil);
+            if (_garage != null) { steerIn = throttleIn = 0f; _player.Handbrake = true; } // nel garage l'auto sta ferma
             _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
@@ -905,7 +920,7 @@ public sealed partial class Game : IDisposable
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
                             + (_onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
-                            + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + $"  |  {perf}";
+                            + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }
     }
 
@@ -1440,6 +1455,9 @@ public sealed partial class Game : IDisposable
         if (!_onFoot)
         {
             if (MathF.Abs(_player.Speed) > 0.6f) return;
+            // Nel garage E fa uscire; fermi davanti all'ingresso di un'officina E fa entrare (invece di scendere)
+            if (_garage != null) { LeaveGarage(); return; }
+            if (Garages.AtDoor(new Vector2(_player.Position.X, _player.Position.Z)) is { } garage) { EnterGarage(garage); return; }
             foreach (float side in new[] { 1f, -1f }) // +1 = sinistra (guidatore), -1 = destra
             {
                 Vector3 spot = _player.DoorPoint(side);

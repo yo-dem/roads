@@ -175,6 +175,24 @@ public sealed partial class Game
             _hud.Disc(at, 1.6f * k, 10, White);
         }
 
+        // Auto danneggiata: l'officina più vicina, se è fuori dalla minimappa, sul bordo nella sua direzione
+        if ((_player.Wear > 0f || _player.LostWheels > 0) && Garages.Sites.Count > 0)
+        {
+            Vector3 me = ActivePos;
+            var me2 = new Vector2(me.X, me.Z);
+            var g = Garages.Sites.MinBy(s => Vector2.DistanceSquared(s.Center, me2))!;
+            var to = new Vector3(g.Center.X - me.X, 0f, g.Center.Y - me.Z);
+            float dist = to.Length();
+            if (dist > MiniRange * 1.05f)
+            {
+                Vector2 d = Vector2.Normalize(ToMap(to / dist)), side = new(-d.Y, d.X);
+                Vector2 tip = c + d * (r + 7f * k), back = c + d * (r - 1f * k);
+                _hud.Triangle(tip + d * 1.5f * k, back + side * 6.5f * k, back - side * 6.5f * k, Ink);
+                _hud.Triangle(tip, back + side * 5f * k, back - side * 5f * k, GarageYellow);
+                GarageIcon(c + d * (r - 14f * k), k * 0.75f);
+            }
+        }
+
         // La stazione più vicina, se è fuori dalla minimappa: il suo cartello sul bordo, nella sua direzione,
         // con una freccetta blu verso l'esterno
         if (Railway.Current is { Exists: true } rail && rail.Stations.Count > 0)
@@ -284,6 +302,8 @@ public sealed partial class Game
         }
         // Stazioni e treni vicini, anche nel territorio non ancora esplorato: si vedono arrivare
         StationsAndTrains(ToScreen, Rot, w => Vector2.DistanceSquared(w, me2) < near * near, k, 0.8f);
+        foreach (var g in Garages.Sites)
+            if (Vector2.DistanceSquared(g.Center, me2) < near * near) GarageIcon(ToScreen(g.Center), k * 0.8f);
         _hud.Flush(fb.X, fb.Y, clip);
     }
 
@@ -502,6 +522,8 @@ public sealed partial class Game
 
         // Stazioni (più grandi, con l'alone) e treni in viaggio, sopra tutto il resto del territorio
         StationsAndTrains(ToScreen, d => d, w => full || ToScreen(w).Y < edge - 14f * k, k, 1.2f);
+        foreach (var g in Garages.Sites)
+            if (full || ToScreen(g.Center).Y < edge - 12f * k) GarageIcon(ToScreen(g.Center), k * 1.1f);
 
         // Punto scelto: una puntina
         if (_waypoint is { } wp)
@@ -631,6 +653,23 @@ public sealed partial class Game
         foreach (float t in new[] { -3.2f, 1.6f })
             _hud.Line(c + h * t * k + s * 3.2f * k, c + h * t * k - s * 3.2f * k, 1.3f * k, Ink with { W = 0.7f });
         _hud.Disc(c + h * 8.5f * k, 1.6f * k, 8, White); // il faro
+    }
+
+    private static readonly Vector4 GarageYellow = new(0.98f, 0.80f, 0.16f, 1f);
+    private static readonly Vector4 GarageBlue = new(0.10f, 0.16f, 0.32f, 1f);
+
+    /// <summary>Simbolo dell'officina: tondo giallo bordato di scuro con la chiave inglese blu (come l'insegna).</summary>
+    private void GarageIcon(Vector2 s, float k)
+    {
+        _hud.Disc(s, 9.5f * k, 20, Ink);
+        _hud.Disc(s, 8f * k, 20, GarageYellow);
+        // Chiave inglese di traverso: manico, forchetta in alto a destra, occhiello in basso a sinistra
+        Vector2 d = Vector2.Normalize(new Vector2(1f, -1f)), n = new(-d.Y, d.X);
+        _hud.Line(s - d * 4.2f * k, s + d * 2.8f * k, 2.2f * k, GarageBlue);
+        foreach (float side in new[] { -1f, 1f })
+            _hud.Line(s + d * 3.2f * k + n * side * 1.6f * k, s + d * 5.6f * k + n * side * 1.6f * k, 1.6f * k, GarageBlue);
+        _hud.Line(s + d * 3.2f * k - n * 2.2f * k, s + d * 3.2f * k + n * 2.2f * k, 1.6f * k, GarageBlue);
+        _hud.Disc(s - d * 4.6f * k, 2.1f * k, 10, GarageBlue);
     }
 
     /// <summary>Simbolo della stazione: tondo blu bordato di scuro con un treno bianco visto di fronte (come sui cartelli).</summary>

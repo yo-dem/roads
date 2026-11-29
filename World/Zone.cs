@@ -879,6 +879,7 @@ public sealed partial class Zone : IDisposable
 
         // Prima le costruzioni (case, palazzi, lampioni, cascine): la vegetazione riempie quel che resta
         BuildStations(mb, glow, rng, placed);
+        BuildGarages(mb, glow, placed);
         StreetFurniture(mb, rng, placed);
         StationSigns(mb, placed);
         TrafficSignals(mb, placed);

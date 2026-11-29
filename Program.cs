@@ -47,6 +47,7 @@ public static class Program
     ///   --macchinista             salito in treno si va al posto del macchinista e si guida (con --wasd: W accelera, S frena)
     ///   --vita v                  vita di partenza dell'auto, da 0 (da riparare) a 1 (nuova)
     ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
+    ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
     ///   --tampona-treno distanza  come --macchinista, col treno davanti fermo a quella distanza (test del tamponamento)
     ///   --treno-dietro distanza   come --macchinista, col treno dietro lanciato a quella distanza (test di retromarcia e scontro frontale)
     ///   --pilota secondi          fino a quell'istante lo sterzo tiene da solo l'auto in corsia (per provare le derapate)
@@ -163,6 +164,9 @@ public static class Program
                     break;
                 case "--ponte":
                     d.AimBridge = true;
+                    break;
+                case "--garage":
+                    d.AtGarage = true;
                     break;
                 case "--macchinista":
                     d.Driver = true;
