@@ -34,7 +34,20 @@ public sealed class IsoCamera
     public float Chase { get; private set; }
 
     public float EffectiveYaw => Yaw + Noise.WrapAngle(_chaseYaw - Yaw) * Chase;
-    public float EffectivePitch => Noise.Lerp(Pitch, Noise.Lerp(ChasePitch, MathF.Max(_walkPitch, 0f), Walk), Chase);
+    public float EffectivePitch => Noise.Lerp(Pitch, Noise.Lerp(ChasePitch + _carPitch, MathF.Max(_walkPitch, 0f), Walk), Chase);
+
+    // In auto il mouse gira la visuale attorno all'auto (di lato e su/giù); fermo il mouse, torna dietro l'auto
+    private float _carPitch;
+
+    /// <summary>Zoom della visuale vicina (rotella), in auto e a piedi: moltiplica la distanza dietro.</summary>
+    public float ChaseZoom = 1f;
+
+    /// <summary>In auto: ruota la visuale attorno all'auto (<paramref name="dYaw"/> di lato, <paramref name="dPitch"/> su e giù).</summary>
+    public void OrbitCar(float dYaw, float dPitch)
+    {
+        _chaseYaw += dYaw;
+        _carPitch = Math.Clamp(_carPitch + dPitch, -0.12f, 0.9f);
+    }
 
     // A piedi la visuale si gira col mouse attorno al personaggio
     private float _walkPitch = WalkPitch;
@@ -63,7 +76,7 @@ public sealed class IsoCamera
     }
     public float EffectiveDistance => _eye is { } eye
         ? Vector3.Distance(eye, Target)
-        : Noise.Lerp(Distance + Extra, Noise.Lerp(ChaseDistance, WalkDistance, Walk), Chase)
+        : Noise.Lerp(Distance + Extra, Noise.Lerp(ChaseDistance, WalkDistance, Walk) * ChaseZoom, Chase)
           * (1f - LookUpCloser * Noise.Smooth(0f, -MinWalkPitch, LookUp));
 
     // Visuale fissa (dentro il vagone): occhio e punto guardato li decide il gioco, fotogramma per fotogramma
@@ -163,7 +176,7 @@ public sealed class IsoCamera
     /// <param name="heading">Direzione dell'auto (yaw), usata per mettersi alle sue spalle.</param>
     /// <param name="walk">Vero per la visuale vicina a piedi (ha senso solo quando <paramref name="chase"/> è falso).</param>
     /// <param name="follow">A piedi: quanto la camera torna alle spalle del personaggio (0 = resta dov'è, 1 = piano ma deciso).</param>
-    public void Update(float dt, Vector3 target, bool chase, float heading, bool walk = false, float follow = 0f)
+    public void Update(float dt, Vector3 target, bool chase, float heading, bool walk = false, float follow = 0f, float carFollow = 1f)
     {
         Walk = Noise.Lerp(Walk, walk ? 1f : 0f, Noise.Damp(3f, dt));
         // Entrando nell'inseguimento si parte dall'angolo attuale, così non ci sono scatti
@@ -181,7 +194,12 @@ public sealed class IsoCamera
         // Alle spalle dell'auto: la camera sta dalla parte opposta al muso
         float behind = heading + MathF.PI;
         // In auto sempre alle spalle; a piedi la gira il mouse e torna dietro al personaggio solo quanto dice follow
-        if (!walk) _chaseYaw += Noise.WrapAngle(behind - _chaseYaw) * Noise.Damp(4f, dt);
+        if (!walk)
+        {
+            // (girata col mouse, carFollow < 1: torna dietro solo quando il mouse resta fermo)
+            _chaseYaw += Noise.WrapAngle(behind - _chaseYaw) * Noise.Damp(4f * carFollow, dt);
+            _carPitch = Noise.Lerp(_carPitch, 0f, Noise.Damp(2.5f * carFollow, dt));
+        }
         else if (follow > 0f) _chaseYaw += Noise.WrapAngle(behind - _chaseYaw) * Noise.Damp(1.6f * follow, dt);
 
         Vector3 aim = target + new Vector3(0, Noise.Lerp(0.8f, Noise.Lerp(ChaseLift, WalkLift, Walk), Chase), 0);

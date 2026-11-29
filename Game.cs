@@ -159,7 +159,12 @@ public sealed partial class Game : IDisposable
         // Il mouse serve solo alla visuale: rotella = distanza, tasto destro trascinato = rotazione
         foreach (var mouse in _input.Mice)
         {
-            mouse.Scroll += (_, wheel) => _camera.Distance = Math.Clamp(_camera.Distance - wheel.Y * 1.2f, 8f, 32f);
+            // Rotella: zoom. Dall'alto la distanza; nella visuale vicina (in auto e a piedi) quanto si sta dietro
+            mouse.Scroll += (_, wheel) =>
+            {
+                if (_farView || _camera.Fixed) _camera.Distance = Math.Clamp(_camera.Distance - wheel.Y * 1.2f, 8f, 32f);
+                else _camera.ChaseZoom = Math.Clamp(_camera.ChaseZoom - wheel.Y * 0.1f, 0.55f, 2.2f);
+            };
             mouse.MouseMove += (_, pos) =>
             {
                 Vector2 delta = pos - _lastMouse;
@@ -302,6 +307,11 @@ public sealed partial class Game : IDisposable
         if (key is Key.Number1 or Key.Keypad1) _farView = false;
         if (key is Key.Number2 or Key.Keypad2) _farView = true;
         if (key == Key.V) _farView = !_farView;
+        if (key == Key.T) // in auto il mouse: gira la visuale (di serie) o sterza
+        {
+            _mouseDrives = !_mouseDrives;
+            Console.WriteLine(_mouseDrives ? "Mouse: sterza" : "Mouse: gira la visuale");
+        }
         // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
         if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
         if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
@@ -900,7 +910,8 @@ public sealed partial class Game : IDisposable
             Vector3 camAt = ActivePos + ActiveVelocity * 0.3f;
             if (_debug.FollowTraffic && _traffic?.Followed(ActivePos) is { } car) (camAt, heading) = car;
             _camera.Update(dt, camAt, chase: !_farView, heading,
-                           walk: _onFoot, follow: follow);
+                           walk: _onFoot, follow: follow,
+                           carFollow: _onFoot || _mouseDrives ? 1f : Noise.Smooth(0.8f, 2f, _mouseLookIdle)); // (girata col mouse, torna dietro poco dopo)
             AvoidWalls(dt);
             // A piedi la camera può scendere quasi a terra (guardando in su): mai sotto il terreno, e la visuale passa
             // sopra prati e scarpate tra lei e il personaggio
@@ -937,7 +948,7 @@ public sealed partial class Game : IDisposable
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
                             + (_onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
-                            + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
+                            + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + (!_onFoot && _mouseDrives ? "  |  mouse: sterza (T)" : "") + $"  |  {perf}";
         }
     }
 
@@ -1677,11 +1688,12 @@ public sealed partial class Game : IDisposable
     // il "volante" torna da solo al centro, piano (in circa un secondo e mezzo da tutto sterzato)
     private const float MouseSteer = 1f / 600f, MouseSteerReturn = 0.7f, MouseSteerHold = 0.12f;
     private float _mouseSteer, _mouseSteerIdle;
+    private bool _mouseDrives; // in auto il mouse sterza (come prima) invece di girare la visuale: si cambia col tasto T
 
     /// <summary>La sterzata data col mouse in questo istante (si somma ai tasti), con il ritorno al centro.</summary>
     private float MouseSteering(float dt)
     {
-        if (_onFoot || (!_mouseCaptured && _debug.MouseSteer.Count == 0)) { _mouseSteer = 0f; return 0f; }
+        if (_onFoot || (!_mouseCaptured && _debug.MouseSteer.Count == 0) || (!_mouseDrives && _debug.MouseSteer.Count == 0)) { _mouseSteer = 0f; return 0f; }
         _mouseSteerIdle += dt;
         if (_mouseSteerIdle > MouseSteerHold)
             _mouseSteer = MathF.Sign(_mouseSteer) * MathF.Max(0f, MathF.Abs(_mouseSteer) - MouseSteerReturn * dt);
@@ -1722,7 +1734,14 @@ public sealed partial class Game : IDisposable
     {
         if (!_onFoot)
         {
-            // In auto il mouse è un volante poco sensibile: tanto movimento, poca sterzata
+            // In auto il mouse gira la visuale attorno all'auto, come a piedi (fermo, la camera torna dietro l'auto);
+            // col tasto T torna a essere un volante poco sensibile: tanto movimento, poca sterzata
+            if (!_mouseDrives)
+            {
+                _camera.OrbitCar(-delta.X * MouseYaw, delta.Y * MousePitch);
+                if (delta.LengthSquared() > 1f) _mouseLookIdle = 0f;
+                return;
+            }
             _mouseSteer = Math.Clamp(_mouseSteer + delta.X * MouseSteer, -1f, 1f);
             if (MathF.Abs(delta.X) > 0.5f) _mouseSteerIdle = 0f;
             return;
