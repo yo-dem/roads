@@ -45,11 +45,11 @@ public sealed partial class Zone
             foreach (float sx in new[] { -1f, 1f })
             {
                 mb.AddBox(new Vector3(sx * (W * 0.5f - T * 0.5f), H * 0.5f, 0), new Vector3(T, H, D), GarageWall);
-                float pw = (W - DW) * 0.5f;
-                mb.AddBox(new Vector3(sx * (W * 0.5f - pw * 0.5f), H * 0.5f, D * 0.5f - T * 0.5f), new Vector3(pw, H, T), GarageWall);
+                float pillar = (W - DW) * 0.5f;
+                mb.AddBox(new Vector3(sx * (W * 0.5f - pillar * 0.5f), H * 0.5f, D * 0.5f - T * 0.5f), new Vector3(pillar, H, T), GarageWall);
                 // Fascia blu alla base, all'esterno
                 mb.AddBox(new Vector3(sx * (W * 0.5f + 0.005f), 0.35f, 0), new Vector3(0.02f, 0.5f, D), GarageBand);
-                mb.AddBox(new Vector3(sx * (W * 0.5f - pw * 0.5f), 0.35f, D * 0.5f + 0.005f), new Vector3(pw, 0.5f, 0.02f), GarageBand);
+                mb.AddBox(new Vector3(sx * (W * 0.5f - pillar * 0.5f), 0.35f, D * 0.5f + 0.005f), new Vector3(pillar, 0.5f, 0.02f), GarageBand);
             }
             mb.AddBox(new Vector3(0, (DH + H) * 0.5f, D * 0.5f - T * 0.5f), new Vector3(DW, H - DH, T), GarageWall);
             // Tetto piano, un po' sporgente
@@ -67,6 +67,13 @@ public sealed partial class Zone
             for (int k = 0; k < 4; k++)
                 mb.AddPrism(new Vector3(W * 0.5f - T - 0.55f, k * 0.24f + 0.1f, -D * 0.5f + T + 0.6f), 0.4f, 0.4f, 0.22f, 12, TyreBlack);
             mb.AddPrism(new Vector3(W * 0.5f - T - 0.45f, 0.1f, 0.6f), 0.28f, 0.28f, 0.85f, 10, new Vector3(0.72f, 0.16f, 0.12f));
+            // La pedana girevole in mezzo (ferma: gira solo nella schermata del garage, dove la si ridisegna sopra)
+            AddTurntable(mb, new Vector3(0f, 0.1f, GarageSite.TurntableZ));
+            // Banco, gomme e fusto sono ostacoli anche loro
+            var c2i = new Vector2(c.X, c.Z);
+            AddBoxCollider(Footprint.Box(Footprint.ToWorld(c2i, g.Yaw, new Vector2(-0.8f, -D * 0.5f + T + 0.35f)), new Vector2(1.2f, 0.35f), g.Yaw));
+            AddBoxCollider(Footprint.Box(Footprint.ToWorld(c2i, g.Yaw, new Vector2(W * 0.5f - T - 0.55f, -D * 0.5f + T + 0.6f)), new Vector2(0.4f, 0.4f), g.Yaw));
+            AddBoxCollider(Footprint.Box(Footprint.ToWorld(c2i, g.Yaw, new Vector2(W * 0.5f - T - 0.45f, 0.6f)), new Vector2(0.28f, 0.28f), g.Yaw));
             glow.AddBox(new Vector3(0, H - 0.02f, 0), new Vector3(1.6f, 0.03f, 0.2f), new Vector3(0.95f, 0.97f, 1f)); // neon
 
             // Insegna sopra l'ingresso: pannello giallo (acceso di notte) con la chiave inglese blu, e cornice scura
@@ -96,11 +103,51 @@ public sealed partial class Zone
             mb.Transform = old;
             glow.Transform = oldGlow;
 
-            AddBoxCollider(foot);
+            // Ostacoli: solo i muri (fondo, fianchi e i due pilastri ai lati dell'ingresso): dentro si entra in auto.
+            // La pianta intera resta "edificio" per la camera (non ci entra) e per le trasparenze
+            float pw = (W - DW) * 0.5f;
+            var c2 = new Vector2(c.X, c.Z);
+            foreach (var (local, half) in new[]
+            {
+                (new Vector2(0f, -D * 0.5f + T * 0.5f), new Vector2(W * 0.5f, T * 0.5f)),
+                (new Vector2(W * 0.5f - T * 0.5f, 0f), new Vector2(T * 0.5f, D * 0.5f)),
+                (new Vector2(-W * 0.5f + T * 0.5f, 0f), new Vector2(T * 0.5f, D * 0.5f)),
+                (new Vector2(W * 0.5f - pw * 0.5f, D * 0.5f - T * 0.5f), new Vector2(pw * 0.5f, T * 0.5f)),
+                (new Vector2(-W * 0.5f + pw * 0.5f, D * 0.5f - T * 0.5f), new Vector2(pw * 0.5f, T * 0.5f)),
+            })
+                AddBoxCollider(Footprint.Box(Footprint.ToWorld(c2, g.Yaw, local), half, g.Yaw));
             _buildings.Add(foot);
             _buildingTops.Add(baseY + H + 0.2f);
             placed.Add((c.X, c.Z, foot.Reach + 1.8f)); // (col piazzale davanti)
         }
+    }
+
+    /// <summary>
+    /// La pedana girevole del meccanico, centrata in <paramref name="at"/> (sul pavimento): disco di lamiera con le
+    /// scanalature (si vede girare) e il bordo a spicchi gialli e neri. Bassa: ci si sale in auto senza scalino.
+    /// </summary>
+    public static void AddTurntable(MeshBuilder mb, Vector3 at)
+    {
+        const float R = GarageSite.TurntableRadius;
+        Matrix4x4 old = mb.Transform;
+        var steel = new Vector3(0.58f, 0.60f, 0.63f);
+        mb.AddPrism(at, R + 0.12f, R + 0.12f, 0.025f, 40, new Vector3(0.12f, 0.12f, 0.13f));
+        for (int i = 0; i < 20; i++) // bordo a spicchi gialli e neri
+        {
+            float a = i * MathF.Tau / 20f;
+            var p = at + new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)) * (R + 0.02f);
+            mb.Transform = Matrix4x4.CreateRotationY(-a) * Matrix4x4.CreateTranslation(p) * old;
+            mb.AddBox(new Vector3(0, 0.028f, 0), new Vector3(0.16f, 0.008f, 0.5f), i % 2 == 0 ? new Vector3(0.95f, 0.78f, 0.15f) : new Vector3(0.1f, 0.1f, 0.1f));
+        }
+        mb.Transform = old;
+        mb.AddPrism(at + new Vector3(0, 0.025f, 0), R - 0.1f, R - 0.1f, 0.006f, 40, steel);
+        for (int i = 0; i < 8; i++) // scanalature
+        {
+            mb.Transform = Matrix4x4.CreateRotationY(i * MathF.PI / 8f) * Matrix4x4.CreateTranslation(at) * old;
+            mb.AddBox(new Vector3(0, 0.032f, 0), new Vector3((R - 0.15f) * 2f, 0.003f, 0.05f), steel * 0.7f);
+        }
+        mb.Transform = old;
+        mb.AddPrism(at + new Vector3(0, 0.031f, 0), 0.35f, 0.35f, 0.004f, 20, steel * 0.8f);
     }
 
     /// <summary>

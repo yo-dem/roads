@@ -1011,6 +1011,7 @@ public sealed partial class Zone : IDisposable
 
     public float GroundHeight(Vector3 world)
     {
+        if (Garages.FloorAt(world) is { } floor) return floor; // nell'officina: il pavimento
         foreach (var b in Bridges)
             if (b.TryGetHeight(world, 0f, out float h)) return h;
         float x = world.X - Origin.X, z = world.Z - Origin.Z;

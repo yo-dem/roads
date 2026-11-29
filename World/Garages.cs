@@ -24,8 +24,32 @@ public sealed class GarageSite
     public const float Depth = 7.0f;   // in profondità (dentro ci sta la pedana con l'auto, e la si guarda da lontano)
     public const float Height = 3.3f;
     public const float DoorWidth = 3.8f, DoorHeight = 2.5f;
-    /// <summary>Distanza entro cui, fermi davanti all'ingresso, si può entrare.</summary>
+    /// <summary>Distanza dall'ingresso entro cui il titolo suggerisce di entrare.</summary>
     public const float EnterReach = 4.5f;
+    /// <summary>La pedana girevole: dove sta (locale, +Z verso l'ingresso) e quanto è grande.</summary>
+    public const float TurntableZ = 0.15f, TurntableRadius = 1.75f;
+
+    /// <summary>Il punto (mondo) in coordinate del capannone: X di lato, Y verso l'ingresso (oltre D/2 si è fuori).</summary>
+    public Vector2 Local(Vector2 p)
+    {
+        Vector2 d = p - Center;
+        float c = MathF.Cos(Yaw), s = MathF.Sin(Yaw);
+        return new Vector2(d.X * c - d.Y * s, d.X * s + d.Y * c);
+    }
+
+    /// <summary>Il punto è sul pavimento del capannone o sul piazzale davanti?</summary>
+    public bool OnFloor(Vector2 p)
+    {
+        Vector2 l = Local(p);
+        return MathF.Abs(l.X) <= Width * 0.5f && l.Y >= -Depth * 0.5f && l.Y <= Depth * 0.5f + 1.6f;
+    }
+
+    /// <summary>Un'auto col centro qui è ben dentro il capannone (si apre la schermata del meccanico)?</summary>
+    public bool Inside(Vector2 p)
+    {
+        Vector2 l = Local(p);
+        return MathF.Abs(l.X) < Width * 0.5f - 0.6f && l.Y > -Depth * 0.5f + 0.5f && l.Y < Depth * 0.5f - 1.3f;
+    }
 }
 
 /// <summary>
@@ -116,6 +140,23 @@ public static class Garages
         foreach (var l in map.Landmarks)
             if (Vector2.Distance(center, l.Pos) < l.Radius + foot.Reach + 2f) return false;
         return true;
+    }
+
+    /// <summary>Quota del pavimento dell'officina (o del piazzale) nel punto, se ci si è sopra.</summary>
+    public static float? FloorAt(Vector3 p)
+    {
+        var p2 = new Vector2(p.X, p.Z);
+        foreach (var g in Sites)
+            if (!float.IsNaN(g.BaseY) && g.OnFloor(p2)) return g.BaseY;
+        return null;
+    }
+
+    /// <summary>L'officina dentro cui si è (col centro dell'auto ben dentro il capannone), se c'è.</summary>
+    public static GarageSite? InsideOf(Vector2 p)
+    {
+        foreach (var g in Sites)
+            if (g.Inside(p)) return g;
+        return null;
     }
 
     /// <summary>L'officina davanti al cui ingresso si è (entro <see cref="GarageSite.EnterReach"/>), se c'è.</summary>

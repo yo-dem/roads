@@ -23,8 +23,7 @@ public sealed partial class Game
     private int _garageOption;     // opzione scelta nella voce
     private string _garageMsg = ""; // l'ultimo intervento fatto (si vede per qualche secondo)
     private float _garageMsgAt = float.MinValue;
-    private Vector3 _garageReturnPos;
-    private float _garageReturnYaw;
+    private bool _garageArmed = true; // si entra di nuovo solo dopo esserne usciti (non appena ci si gira dentro)
     private Mesh? _turntable;
 
     private static readonly string[] GarageSections = ["GOMME", "MOTORE", "CARROZZERIA"];
@@ -54,7 +53,7 @@ public sealed partial class Game
     };
 
     /// <summary>Dove sta la pedana nel capannone (locale: +Z verso l'ingresso).</summary>
-    private const float TurntableZ = 0.15f, TurntableRadius = 1.75f;
+    private const float TurntableZ = GarageSite.TurntableZ;
 
     /// <summary>Un punto del capannone (locale, y sopra il pavimento) nel mondo.</summary>
     private Vector3 GarageLocal(GarageSite g, float x, float y, float z)
@@ -64,12 +63,12 @@ public sealed partial class Game
         return new Vector3(p.X, floor + y, p.Y);
     }
 
+    /// <summary>Si è entrati in auto nell'officina: l'auto si mette dritta in mezzo alla pedana, col muso verso la camera.</summary>
     private void EnterGarage(GarageSite garage)
     {
         _garage = garage;
-        _garageReturnPos = _player.Position;
-        _garageReturnYaw = _player.Yaw;
-        _garageYaw = MathF.PI * 0.8f; // l'auto si presenta di tre quarti
+        _garageArmed = false;
+        _garageYaw = MathF.PI; // dritta, allineata al capannone, il muso verso il fondo (e la camera)
         _garageSection = TyreSection;
         _garageOption = CurrentOption(TyreSection);
         _garageMsg = "";
@@ -79,20 +78,35 @@ public sealed partial class Game
         Console.WriteLine($"Dal meccanico: {garage.Name}");
     }
 
+    /// <summary>Si esce: l'auto resta sulla pedana, dritta e girata verso l'ingresso, pronta a uscire guidando.</summary>
     private void LeaveGarage()
     {
         if (_garage == null) return;
         Console.WriteLine($"Usciti da {_garage.Name}");
+        _garageYaw = 0f;
+        PlaceOnTurntable();
         _garage = null;
         _garageDrag = false;
-        _player.Place(_garageReturnPos, _garageReturnYaw); // di nuovo davanti all'ingresso, com'era
         _player.EngineOn = true;
+    }
+
+    /// <summary>
+    /// In auto, entrando in un'officina (il centro dell'auto ben dentro il capannone) si apre la schermata del meccanico;
+    /// per rientrare bisogna prima esserne usciti.
+    /// </summary>
+    private void CheckGarageEntry()
+    {
+        if (_garage != null || _onFoot) return;
+        var at = new Vector2(_player.Position.X, _player.Position.Z);
+        var inside = Garages.InsideOf(at);
+        if (inside == null) { _garageArmed = true; return; }
+        if (_garageArmed) EnterGarage(inside);
     }
 
     private void PlaceOnTurntable()
     {
         if (_garage is not { } g) return;
-        _player.Place(GarageLocal(g, 0f, 0.07f, TurntableZ), g.Yaw + _garageYaw);
+        _player.Place(GarageLocal(g, 0f, 0.035f, TurntableZ), g.Yaw + _garageYaw);
     }
 
     /// <summary>Nel garage, a ogni fotogramma: A/D (o la levetta del controller) girano la pedana; l'auto ci sta sopra.</summary>
@@ -121,36 +135,19 @@ public sealed partial class Game
     /// <summary>La plafoniera dell'officina (per le luci della scena): sopra la pedana.</summary>
     private Vector3 GarageLight() => _garage is { } g ? GarageLocal(g, 0f, GarageSite.Height - 0.4f, TurntableZ + 0.3f) : default;
 
-    /// <summary>La pedana girevole: disco di lamiera con le scanalature (si vede girare) e il bordo giallo e nero.</summary>
+    /// <summary>La pedana che gira (nella schermata del garage), sopra quella ferma dell'officina.</summary>
     private void CollectTurntable(List<DrawItem> items)
     {
         if (_garage is not { } g) return;
         _turntable ??= BuildTurntable();
-        var at = GarageLocal(g, 0f, 0f, TurntableZ);
+        var at = GarageLocal(g, 0f, 0.004f, TurntableZ); // appena sopra quella ferma: la copre e gira
         items.Add(new DrawItem(_turntable, Matrix4x4.CreateRotationY(g.Yaw + _garageYaw) * Matrix4x4.CreateTranslation(at), CastShadow: false));
     }
 
     private Mesh BuildTurntable()
     {
         var mb = new MeshBuilder();
-        var steel = new Vector3(0.58f, 0.60f, 0.63f);
-        mb.AddPrism(Vector3.Zero, TurntableRadius + 0.12f, TurntableRadius + 0.12f, 0.05f, 40, new Vector3(0.12f, 0.12f, 0.13f));
-        for (int i = 0; i < 20; i++) // bordo a spicchi gialli e neri
-        {
-            float a = i * MathF.Tau / 20f;
-            var p = new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)) * (TurntableRadius + 0.02f);
-            mb.Transform = Matrix4x4.CreateRotationY(-a) * Matrix4x4.CreateTranslation(p);
-            mb.AddBox(new Vector3(0, 0.055f, 0), new Vector3(0.16f, 0.01f, 0.5f), i % 2 == 0 ? new Vector3(0.95f, 0.78f, 0.15f) : new Vector3(0.1f, 0.1f, 0.1f));
-        }
-        mb.Transform = Matrix4x4.Identity;
-        mb.AddPrism(new Vector3(0, 0.05f, 0), TurntableRadius - 0.1f, TurntableRadius - 0.1f, 0.012f, 40, steel);
-        for (int i = 0; i < 8; i++) // scanalature
-        {
-            mb.Transform = Matrix4x4.CreateRotationY(i * MathF.PI / 8f);
-            mb.AddBox(new Vector3(0, 0.064f, 0), new Vector3((TurntableRadius - 0.15f) * 2f, 0.006f, 0.05f), steel * 0.7f);
-        }
-        mb.Transform = Matrix4x4.Identity;
-        mb.AddPrism(new Vector3(0, 0.06f, 0), 0.35f, 0.35f, 0.012f, 20, steel * 0.8f);
+        Zone.AddTurntable(mb, Vector3.Zero); // (la stessa della pedana ferma nell'officina)
         return mb.Build(_gl);
     }
 
@@ -286,7 +283,7 @@ public sealed partial class Game
                         var a = new Vector2(x0 + 12f * k + (i % 6) * cell, y + (i / 6) * cell);
                         options.Add((i, a + new Vector2(3f, 3f) * k, a + new Vector2(cell - 3f * k, cell - 3f * k)));
                     }
-                    y += 2f * cell + 10f * k;
+                    y += 2f * cell + 34f * k; // (sotto: la nota sui graffi)
                 }
                 else
                 {
@@ -338,7 +335,8 @@ public sealed partial class Game
         string tyres = _player.LostWheels > 0 ? $"{tyreName} - MANCANO {_player.LostWheels} RUOTE" : tyreName;
         string engine = _player.NeedsService ? "DA RIPARARE" : _player.Wear > 0f ? "DANNEGGIATO"
             : _player.Health < 0.999f ? "QUALCHE AMMACCATURA" : "IN ORDINE";
-        string paintName = PaintChoices[CurrentOption(PaintSection)].Name;
+        string paintName = PaintChoices[CurrentOption(PaintSection)].Name
+            + (_player.Marks > 0 ? $", {_player.Marks} {(_player.Marks == 1 ? "SEGNO" : "SEGNI")}" : "");
         string[] state = [tyres, engine, paintName];
         foreach (var (s, a, b) in sections)
         {
@@ -365,6 +363,8 @@ public sealed partial class Game
                 Box(a, b, new Vector4(PaintChoices[i].Color, 1f));
                 Frame(a, b, chosen ? 3f * k : 1f * k, chosen ? PanelLine : White with { W = 0.5f });
                 if (i == current) _hud.Disc((a + b) * 0.5f, 4f * k, 10, i == 9 ? Ink : White); // (sul bianco, scuro)
+                if (i == PaintChoices.Length - 1)
+                    _hud.Text("LA VERNICE NUOVA TOGLIE GRAFFI E BOZZE", new Vector2(min.X + 26f * k, b.Y + 10f * k), 11f * k, TextDim);
                 continue;
             }
             Box(a, b, chosen ? new Vector4(0.22f, 0.27f, 0.36f, 1f) : new Vector4(0.13f, 0.16f, 0.22f, 1f));
@@ -408,7 +408,7 @@ public sealed partial class Game
     private string GarageHint()
     {
         if (_garage != null) return $"  |  {_garage.Name}";
-        if (_onFoot || MathF.Abs(_player.Speed) > 0.6f) return "";
-        return Garages.AtDoor(new Vector2(_player.Position.X, _player.Position.Z)) is { } g ? $"  |  {g.Name}: E per entrare" : "";
+        if (_onFoot) return "";
+        return Garages.AtDoor(new Vector2(_player.Position.X, _player.Position.Z)) is { } g ? $"  |  {g.Name}: entra con l'auto" : "";
     }
 }

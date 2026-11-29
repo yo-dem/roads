@@ -60,6 +60,7 @@ public sealed class DebugOptions
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
     public float? Health;          // vita di partenza dell'auto, 0..1 (test dei danni)
+    public int Marks;              // segni a caso sulla carrozzeria alla partenza (test dei graffi)
     public float? TrainAhead;      // con Driver: il treno davanti fermo a questa distanza (test del tamponamento)
     public float? TrainBehind;     // con Driver: il treno dietro arriva lanciato da questa distanza (test della retromarcia)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
@@ -283,6 +284,7 @@ public sealed partial class Game : IDisposable
         if (_debug.Zoom is { } zoom) _camera.Distance = Math.Clamp(zoom, 8f, 32f);
         _player.Headlights = _debug.Lights;
         if (_debug.Health is { } life) _player.SetHealthForTest(life);
+        if (_debug.Marks > 0) _player.AddTestMarks(_debug.Marks);
         _camera.Snap(_player.Position, chase: !_farView, _player.Yaw);
         if (!_debug.Mute) _engine = new EngineSound();
     }
@@ -788,6 +790,7 @@ public sealed partial class Game : IDisposable
             if (_garage != null) UpdateGarage(dt, pad.SteerX); // nel garage l'auto sta sulla pedana (vedi Game.Garage.cs)
             else
                 _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
+            CheckGarageEntry(); // entrando in auto in un'officina si apre la schermata del meccanico
         }
         // Il treno avanza; se il muso in corsa prende l'auto la sbalza via, poi chi gli è finito addosso va di lato
         if (_trains != null) _trains.Aboard = _onTrain; // (i fari del treno li comanda chi è a bordo)
@@ -1474,9 +1477,9 @@ public sealed partial class Game : IDisposable
         if (!_onFoot)
         {
             if (MathF.Abs(_player.Speed) > 0.6f) return;
-            // Nel garage E fa uscire; fermi davanti all'ingresso di un'officina E fa entrare (invece di scendere)
+            // Nel garage E fa uscire
             if (_garage != null) { LeaveGarage(); return; }
-            if (Garages.AtDoor(new Vector2(_player.Position.X, _player.Position.Z)) is { } garage) { EnterGarage(garage); return; }
+            // (nell'officina si entra guidando: vedi CheckGarageEntry)
             foreach (float side in new[] { 1f, -1f }) // +1 = sinistra (guidatore), -1 = destra
             {
                 Vector3 spot = _player.DoorPoint(side);

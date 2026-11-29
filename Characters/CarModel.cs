@@ -33,6 +33,18 @@ public sealed class CarModel : IDisposable
     public const float WheelWidth = 0.22f;
 
     public BodyStyle Style { get; }
+
+    /// <summary>
+    /// La scocca verniciata (sotto i finestrini) come tronco di piramide: quote di base e cima, mezze misure (x di lato,
+    /// y in lungo) alla base e in cima, centro in lungo. Serve a posare graffi e ammaccature sulla superficie.
+    /// </summary>
+    public (float Y0, float Y1, Vector2 Bot, Vector2 Top, float Z) Shell => Style switch
+    {
+        BodyStyle.Wagon => (0.17f, 0.52f, new(0.47f, 0.96f), new(0.45f, 0.93f), 0f),
+        BodyStyle.Sport => (0.15f, 0.42f, new(0.51f, 0.9f), new(0.48f, 0.84f), 0f),
+        BodyStyle.Tractor => (0.38f, 0.74f, new(0.21f, 0.39f), new(0.21f, 0.39f), 0.42f),
+        _ => (0.17f, 0.52f, new(0.47f, 0.80f), new(0.45f, 0.76f), 0f),
+    };
     public Vector3 Paint { get; }
     public readonly Mesh Body, HeadLights, TailLights, ReverseLights;
     private readonly List<Mesh> _wheelMeshes = new();

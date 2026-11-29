@@ -46,6 +46,7 @@ public static class Program
     ///   --verso-testa             salito in treno si guarda verso la locomotiva (test del cambio carrozza)
     ///   --macchinista             salito in treno si va al posto del macchinista e si guida (con --wasd: W accelera, S frena)
     ///   --vita v                  vita di partenza dell'auto, da 0 (da riparare) a 1 (nuova)
+    ///   --segni n                 n graffi e ammaccature a caso sulla carrozzeria alla partenza
     ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
     ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
@@ -175,6 +176,9 @@ public static class Program
                     d.Keys.Add((Enum.Parse<Silk.NET.Input.Key>(keyAt[0], ignoreCase: true), float.Parse(keyAt[1], CultureInfo.InvariantCulture)));
                     break;
                 }
+                case "--segni" when i + 1 < args.Length:
+                    d.Marks = int.Parse(args[++i]);
+                    break;
                 case "--macchinista":
                     d.Driver = true;
                     break;

@@ -267,7 +267,11 @@ public sealed class Car : IDisposable
     public void Damage(float impact, float scale = 1f, Vector3? at = null)
     {
         float loss = MathF.Max(0f, impact - DamageFrom) * DamagePerUnit * scale;
-        if (loss > 0f) Health = MathF.Max(0f, Health - loss);
+        if (loss > 0f)
+        {
+            Health = MathF.Max(0f, Health - loss);
+            Mark(at, impact * scale); // graffio o ammaccatura dove ha preso
+        }
         if (impact * scale >= WheelOffImpact) LoseWheel(at, impact * scale);
     }
 
@@ -443,6 +447,144 @@ public sealed class Car : IDisposable
         // (riverniciare non rimonta le ruote: restano quelle che mancavano)
         Array.Copy(missing, _missing, missing.Length);
         LostWheels = lost;
+        // La vernice nuova copre graffi e ammaccature (la carrozzeria viene sistemata prima di verniciarla)
+        _marks.Clear();
+        _marksDirty = true;
+    }
+
+    // ------------------------------------------------------------------ graffi e ammaccature
+
+    /// <summary>
+    /// Un segno sulla carrozzeria: punto sulla superficie (coordinate del modello), normale verso fuori, direzione lungo
+    /// la superficie (orizzontale), grandezza, se è un'ammaccatura (macchia scura col metallo graffiato dentro) o solo
+    /// graffi, e un seme per la forma.
+    /// </summary>
+    private readonly record struct BodyMark(Vector3 At, Vector3 Normal, Vector3 Along, float Size, bool Dent, int Seed);
+
+    private readonly List<BodyMark> _marks = new();
+    private bool _marksDirty;
+    private Mesh? _scratchMesh;
+    private float _lastMarkAt = float.MinValue;
+    private const int MaxMarks = 40;
+    private const float DentFrom = 4f; // u/s: da qui l'urto ammacca, sotto graffia soltanto
+
+    /// <summary>Test: <paramref name="count"/> segni a caso sulla carrozzeria (metà graffi, metà ammaccature).</summary>
+    public void AddTestMarks(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            _lastMarkAt = float.MinValue;
+            Mark(null, i % 2 == 0 ? 2.5f + i * 0.3f : DentFrom + i * 0.4f);
+        }
+    }
+
+    /// <summary>Quanti graffi e ammaccature ha la carrozzeria.</summary>
+    public int Marks => _marks.Count;
+
+    /// <summary>
+    /// Un urto a velocità <paramref name="impact"/> lascia un segno sul lato della carrozzeria preso (davanti, dietro, a
+    /// destra o a sinistra, vicino al punto <paramref name="at"/>; a caso se non si sa): graffi col metallo che si vede,
+    /// e dai colpi più forti un'ammaccatura. Più forte l'urto, più grande il segno.
+    /// </summary>
+    private void Mark(Vector3? at, float impact)
+    {
+        if (_time - _lastMarkAt < 0.12f) return; // (un urto solo, non un segno per ogni fotogramma di contatto)
+        _lastMarkAt = _time;
+        var (y0, y1, bot, top, zc) = _model.Shell;
+        var rng = DamageRng;
+        // Il punto dell'urto nel sistema del modello
+        Vector3 local;
+        if (at is { } p && Matrix4x4.Invert(RootMatrix, out var inv)) local = Vector3.Transform(p, inv);
+        else local = new Vector3(rng.NextSingle() * 2f - 1f, 0f, (rng.NextSingle() * 2f - 1f) * 2f) * new Vector3(bot.X, 0f, bot.Y);
+        float y = Noise.Lerp(y0 + 0.07f, y1 - 0.05f, rng.NextSingle());
+        float t = (y - y0) / (y1 - y0);
+        float hx = Noise.Lerp(bot.X, top.X, t), hz = Noise.Lerp(bot.Y, top.Y, t);
+        float dz = local.Z - zc;
+        BodyMark mark;
+        float size = Math.Clamp(0.06f + impact * 0.022f, 0.07f, 0.3f);
+        bool dent = impact >= DentFrom;
+        if (MathF.Abs(local.X) / hx >= MathF.Abs(dz) / hz)
+        {
+            // Su un fianco
+            float sx = local.X >= 0f ? 1f : -1f;
+            float z = zc + Math.Clamp(dz, -hz + size * 0.6f, hz - size * 0.6f);
+            float lean = (bot.X - top.X) / (y1 - y0); // il fianco rientra salendo: la normale guarda un po' in su
+            mark = new BodyMark(new Vector3(sx * (hx + 0.004f), y, z), Vector3.Normalize(new Vector3(sx, lean, 0f)), Vector3.UnitZ, size, dent, rng.Next());
+        }
+        else
+        {
+            // Davanti o dietro (sopra il paraurti)
+            float sz = dz >= 0f ? 1f : -1f;
+            float yy = MathF.Max(y, y0 + 0.14f);
+            float x = Math.Clamp(local.X, -hx + size * 0.6f, hx - size * 0.6f);
+            float tt = (yy - y0) / (y1 - y0), hzz = Noise.Lerp(bot.Y, top.Y, tt), lean = (bot.Y - top.Y) / (y1 - y0);
+            mark = new BodyMark(new Vector3(x, yy, zc + sz * (hzz + 0.004f)), Vector3.Normalize(new Vector3(0f, lean, sz)), Vector3.UnitX, size, dent, rng.Next());
+        }
+        if (_marks.Count >= MaxMarks) _marks.RemoveAt(0);
+        _marks.Add(mark);
+        _marksDirty = true;
+    }
+
+    /// <summary>I segni sulla carrozzeria, nella posa della scocca (si rifà la mesh quando cambiano).</summary>
+    private void CollectScratches(List<DrawItem> items, Matrix4x4 body)
+    {
+        if (_marksDirty)
+        {
+            _marksDirty = false;
+            _scratchMesh?.Dispose();
+            _scratchMesh = _marks.Count > 0 ? BuildScratches() : null;
+        }
+        if (_scratchMesh != null) items.Add(new DrawItem(_scratchMesh, body, CastShadow: false));
+    }
+
+    private Mesh BuildScratches()
+    {
+        var mb = new MeshBuilder();
+        var metal = new Vector3(0.74f, 0.75f, 0.78f);
+        var bare = new Vector3(0.56f, 0.57f, 0.60f);
+        foreach (var m in _marks)
+        {
+            var rng = new Random(m.Seed);
+            Vector3 n = m.Normal, u = m.Along, v = Vector3.Cross(n, u);
+            if (v.Y < 0f) v = -v; // (v verso l'alto)
+            // Quadrilatero nel piano del segno, girato verso fuori qualunque sia l'ordine
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 col)
+            {
+                if (Vector3.Dot(Vector3.Cross(b - a, c - a), n) < 0f) (b, d) = (d, b);
+                mb.AddQuad(a, b, c, d, col);
+            }
+            if (m.Dent)
+            {
+                // L'ammaccatura: una macchia di vernice più scura, irregolare (sei lati di raggio diverso)
+                var center = m.At + n * 0.002f;
+                var dark = Paint * 0.5f;
+                var rim = new Vector3[6];
+                for (int i = 0; i < 6; i++)
+                {
+                    float a = i * MathF.Tau / 6f + rng.NextSingle() * 0.4f;
+                    float r = m.Size * (0.38f + rng.NextSingle() * 0.22f);
+                    rim[i] = center + (u * MathF.Cos(a) * 1.3f + v * MathF.Sin(a) * 0.8f) * r;
+                }
+                for (int i = 0; i < 6; i++)
+                {
+                    var a = center; var b = rim[i]; var c = rim[(i + 1) % 6];
+                    if (Vector3.Dot(Vector3.Cross(b - a, c - a), n) < 0f) (b, c) = (c, b);
+                    mb.AddTriangle(a, b, c, dark);
+                }
+            }
+            // I graffi: righe sottili di metallo che si vede, quasi orizzontali (strisciate)
+            int lines = m.Dent ? 3 + rng.Next(3) : 2 + rng.Next(3);
+            for (int i = 0; i < lines; i++)
+            {
+                float ang = (rng.NextSingle() - 0.5f) * 0.6f;
+                Vector3 dir = u * MathF.Cos(ang) + v * MathF.Sin(ang), side = Vector3.Normalize(Vector3.Cross(n, dir));
+                float len = m.Size * (0.5f + rng.NextSingle() * 0.7f), wid = 0.008f + rng.NextSingle() * 0.012f;
+                var c0 = m.At + n * 0.005f + u * ((rng.NextSingle() - 0.5f) * m.Size * 0.5f) + v * ((rng.NextSingle() - 0.5f) * m.Size * 0.4f);
+                var a0 = c0 - dir * len * 0.5f; var a1 = c0 + dir * len * 0.5f;
+                Quad(a0 - side * wid, a1 - side * wid * 0.4f, a1 + side * wid * 0.4f, a0 + side * wid, i % 2 == 0 ? metal : bare);
+            }
+        }
+        return mb.Build(_gl);
     }
 
     // ------------------------------------------------------------------ salto dal ponticello
@@ -1168,7 +1310,12 @@ public sealed class Car : IDisposable
                          * Matrix4x4.CreateTranslation(0, bounce, 0) * root;
         _model.Collect(items, root, body, _spin, _steer, Headlights, BrakeLight, _speed < -0.05f, _missing);
         CollectLooseWheels(items);
+        CollectScratches(items, body);
     }
 
-    public void Dispose() => _model.Dispose();
+    public void Dispose()
+    {
+        _model.Dispose();
+        _scratchMesh?.Dispose();
+    }
 }
