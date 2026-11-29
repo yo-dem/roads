@@ -170,6 +170,50 @@ public sealed partial class Zone
         }
     }
 
+    /// <summary>
+    /// L'insegna del fabbricato viaggiatori, dipinta sulle due falde del tetto: un grande riquadro blu col treno bianco
+    /// visto di fronte, lo stesso simbolo delle mappe (si riconosce dall'alto, dai binari e dal piazzale). Il treno è
+    /// nella mesh luminosa: di notte si accende. Sfuma insieme al fabbricato (stesso ingombro).
+    /// </summary>
+    private static void StationRoofSign(MeshBuilder mb, MeshBuilder glow, Vector3 basePos, float yaw)
+    {
+        const float W = 7.2f, D = 4.4f, H = 2.7f;
+        // Il tetto come lo fa BuildBuilding (Gable col colmo lungo x): falda da z = ±hz in gronda a z = 0 al colmo
+        float hz = D * 0.5f + 0.25f, rise = 0.55f + D * 0.22f;
+        float slope = MathF.Atan2(rise, hz);
+        Matrix4x4 old = mb.Transform, oldGlow = glow.Transform, building = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(basePos);
+        mb.Transform = glow.Transform = building;
+        Vector3 boundsMin = new(-W * 0.5f, -0.6f, -D * 0.5f), boundsMax = new(W * 0.5f, H + rise + 0.3f, D * 0.5f);
+        mb.BeginObject();
+        glow.BeginObject();
+        const float u = 0.135f; // metri per unità del simbolo (lo stesso disegno di StationIcon)
+        foreach (float side in new[] { -1f, 1f })
+        {
+            // Sistema della falda: y lungo la normale, z in discesa verso la gronda; il colmo è "in alto" nel disegno
+            var onRoof = Matrix4x4.CreateRotationX(side * slope)
+                       * Matrix4x4.CreateTranslation(0f, H + rise * 0.5f, side * hz * 0.5f) * building;
+            mb.Transform = glow.Transform = onRoof;
+            mb.AddBox(new Vector3(0f, 0.03f, 0f), new Vector3(2.2f, 0.06f, 1.95f), SignWhite * 0.9f); // cornice
+            mb.AddBox(new Vector3(0f, 0.04f, 0f), new Vector3(2.0f, 0.06f, 1.75f), SignBlue);
+            void Box(float x0, float y0, float x1, float y1, Vector3 c, MeshBuilder into, float top) =>
+                into.AddBox(new Vector3((x0 + x1) * 0.5f * u, top, side * (y0 + y1) * 0.5f * u),
+                            new Vector3((x1 - x0) * u, 0.01f, (y1 - y0) * u), c);
+            const float Paint = 0.075f, Over = 0.085f;
+            Box(-3.6f, -5.2f, 3.6f, 2.6f, SignWhite, glow, Paint);   // cassa
+            Box(-2.7f, -4.2f, 2.7f, -1.6f, SignBlue, mb, Over);      // parabrezza
+            Box(-2.6f, 0f, -1.4f, 1.2f, SignBlue, mb, Over);         // fari
+            Box(1.4f, 0f, 2.6f, 1.2f, SignBlue, mb, Over);
+            Box(-3f, 3.4f, -1.6f, 4.4f, SignWhite, glow, Paint);     // carrelli
+            Box(1.6f, 3.4f, 3f, 4.4f, SignWhite, glow, Paint);
+            Box(-4.6f, 5f, 4.6f, 5.8f, SignWhite, glow, Paint);      // binario
+        }
+        mb.Transform = glow.Transform = building;
+        mb.EndObject(boundsMin, boundsMax, building: true);
+        glow.EndObject(boundsMin, boundsMax, building: true);
+        mb.Transform = old;
+        glow.Transform = oldGlow;
+    }
+
     /// <summary>Le stazioni del pezzo: banchina, pensilina con panchina, cartello col fondo blu e un edificio.</summary>
     private void BuildStations(MeshBuilder mb, MeshBuilder glow, Random rng, List<(float X, float Z, float R)> placed)
     {
@@ -196,22 +240,39 @@ public sealed partial class Zone
             float yaw = MathF.Atan2(t.X, t.Y);
             if (InZone(mid, 0f)) // (anche vicino al bordo del pezzo: lo costruisce il pezzo che ne contiene il centro)
             {
+                // Pensilina, panchina e cartello sul lato della banchina lontano dai binari: lungo il treno si passa e si sale
+                float back = -st.Side; // (nel sistema ruotato di yaw +x è dalla parte opposta a RailLocal)
                 float y = HeightLocal(mid.X, mid.Z) + Railway.PlatformHeight;
                 Matrix4x4 old = mb.Transform;
                 mb.Transform = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(mid.X, y, mid.Z) * old;
                 mb.BeginObject();
                 foreach (float z in new[] { -2.6f, 2.6f })
-                    mb.AddPrism(new Vector3(st.Side * 0.45f, 0, z), 0.05f, 0.05f, 2.0f, 6, Pole);
-                mb.AddBox(new Vector3(st.Side * 0.15f, 2.05f, 0), new Vector3(1.6f, 0.1f, 6.2f), new Vector3(0.30f, 0.42f, 0.36f));
-                mb.AddBox(new Vector3(st.Side * 0.45f, 0.35f, 0), new Vector3(0.45f, 0.08f, 2.2f), DoorWood);        // panchina
-                mb.AddBox(new Vector3(st.Side * 0.65f, 0.6f, 0), new Vector3(0.06f, 0.4f, 2.2f), DoorWood);
+                    mb.AddPrism(new Vector3(back * 0.45f, 0, z), 0.05f, 0.05f, 2.0f, 6, Pole);
+                mb.AddBox(new Vector3(back * 0.15f, 2.05f, 0), new Vector3(1.6f, 0.1f, 6.2f), new Vector3(0.30f, 0.42f, 0.36f));
+                mb.AddBox(new Vector3(back * 0.45f, 0.35f, 0), new Vector3(0.45f, 0.08f, 2.2f), DoorWood);        // panchina
+                mb.AddBox(new Vector3(back * 0.65f, 0.6f, 0), new Vector3(0.06f, 0.4f, 2.2f), DoorWood);
                 // Cartello della stazione: fondo blu con una riga bianca, su due paletti
                 foreach (float z in new[] { 4.4f, 5.6f })
-                    mb.AddPrism(new Vector3(st.Side * 0.6f, 0, z), 0.03f, 0.03f, 1.5f, 6, Pole);
-                mb.AddBox(new Vector3(st.Side * 0.6f, 1.45f, 5f), new Vector3(0.04f, 0.38f, 1.5f), SignBlue);
-                mb.AddBox(new Vector3(st.Side * 0.6f - st.Side * 0.03f, 1.45f, 5f), new Vector3(0.02f, 0.08f, 1.2f), SignWhite);
-                mb.EndObject();
+                    mb.AddPrism(new Vector3(back * 0.6f, 0, z), 0.03f, 0.03f, 1.5f, 6, Pole);
+                mb.AddBox(new Vector3(back * 0.6f, 1.45f, 5f), new Vector3(0.04f, 0.38f, 1.5f), SignBlue);
+                mb.AddBox(new Vector3(back * 0.6f - back * 0.03f, 1.45f, 5f), new Vector3(0.02f, 0.08f, 1.2f), SignWhite);
+                // Come le case: a piedi resta solida (sbiadisce solo se la camera ci finisce dentro), in auto sbiadisce se copre
+                mb.EndObject(building: true);
                 mb.Transform = old;
+                // Ostacoli come le case: la metà della banchina lontana dai binari sotto la pensilina (pali e panchina)
+                // e il cartello; resta libera la striscia lungo i binari per camminare e salire sul treno
+                var at = new Vector2(mid.X, mid.Z);
+                foreach (var (local, half, top) in new[]
+                {
+                    (new Vector2(back * 0.55f, 0f), new Vector2(0.35f, 2.7f), 2.1f),
+                    (new Vector2(back * 0.6f, 5f), new Vector2(0.12f, 0.8f), 1.65f),
+                })
+                {
+                    var foot = Footprint.Box(Footprint.ToWorld(at, yaw, local), half, yaw);
+                    AddBoxCollider(foot);
+                    _buildings.Add(foot);
+                    _buildingTops.Add(y + top);
+                }
             }
 
             // Fabbricato viaggiatori dietro la banchina, rivolto verso i binari (posto scelto da Railway)
@@ -222,6 +283,7 @@ public sealed partial class Zone
                 var foot = Footprint.Box(new Vector2(b.X, b.Z), new Vector2(RailStation.BuildingHalfLength, RailStation.BuildingHalfDepth), st.BuildingYaw);
                 float baseY = Corners(foot).Min(p => HeightLocal(p.X, p.Y));
                 BuildBuilding(mb, glow, rng, new Vector3(b.X, baseY, b.Z), st.BuildingYaw, 7.2f, 4.4f, 2.7f, false, new Vector3(0.93f, 0.84f, 0.62f));
+                StationRoofSign(mb, glow, new Vector3(b.X, baseY, b.Z), st.BuildingYaw);
                 AddBoxCollider(foot);
                 _buildings.Add(foot);
                 _buildingTops.Add(baseY + 2.7f + 1.8f); // tetto compreso

@@ -10,8 +10,8 @@ namespace Roads.World;
 /// </summary>
 public sealed class DayCycle
 {
-    /// <summary>Durata reale del giorno (6-18): 3 minuti; della notte (18-6): 5 minuti.</summary>
-    public const float DaySeconds = 180f, NightSeconds = 300f;
+    /// <summary>Durata reale del giorno (6-18): 6 minuti; della notte (18-6): 2 minuti e mezzo.</summary>
+    public const float DaySeconds = 360f, NightSeconds = 150f;
 
     /// <summary>Ora del giorno, 0..24.</summary>
     public float Hours;

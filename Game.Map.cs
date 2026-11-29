@@ -124,6 +124,26 @@ public sealed partial class Game
             _hud.Disc(at, 1.6f * k, 10, White);
         }
 
+        // La stazione più vicina, se è fuori dalla minimappa: il suo cartello sul bordo, nella sua direzione,
+        // con una freccetta blu verso l'esterno
+        if (Railway.Current is { Exists: true } rail && rail.Stations.Count > 0)
+        {
+            Vector3 me = ActivePos;
+            var me2 = new Vector2(me.X, me.Z);
+            Vector2 st = rail.Stations.Select(s => rail.At(s.S)).MinBy(p => Vector2.DistanceSquared(p, me2));
+            var to = new Vector3(st.X - me.X, 0f, st.Y - me.Z);
+            float dist = to.Length();
+            if (dist > MiniRange * 1.05f)
+            {
+                Vector2 d = Vector2.Normalize(ToMap(to / dist)), side = new(-d.Y, d.X);
+                Vector2 at = c + d * (r - 14f * k);
+                Vector2 tip = c + d * (r + 7f * k), back = c + d * (r - 1f * k);
+                _hud.Triangle(tip + d * 1.5f * k, back + side * 6.5f * k, back - side * 6.5f * k, Ink);
+                _hud.Triangle(tip, back + side * 5f * k, back - side * 5f * k, StationBlue);
+                StationIcon(at, k * 0.75f);
+            }
+        }
+
         Vector2 h = ToMap(new Vector3(MathF.Sin(ActiveYaw), 0f, MathF.Cos(ActiveYaw)));
         PlayerArrow(c, h, k * 0.9f);
         _hud.Flush(framebuffer.X, framebuffer.Y);
@@ -211,6 +231,8 @@ public sealed partial class Game
             _hud.Disc(sp, 6.5f * k, 14, Ink);
             _hud.Disc(sp, 4.8f * k, 14, LandmarkColor(l.Kind));
         }
+        // Stazioni e treni vicini, anche nel territorio non ancora esplorato: si vedono arrivare
+        StationsAndTrains(ToScreen, Rot, w => Vector2.DistanceSquared(w, me2) < near * near, k, 0.8f);
         _hud.Flush(fb.X, fb.Y, clip);
     }
 
@@ -426,6 +448,9 @@ public sealed partial class Game
                       new Vector4(0.70f, 0.22f, 0.16f, 1f));
         }
 
+        // Stazioni (più grandi, con l'alone) e treni in viaggio, sopra tutto il resto del territorio
+        StationsAndTrains(ToScreen, d => d, w => full || ToScreen(w).X > edge + 14f * k, k, 1.2f);
+
         // Punto scelto: una puntina
         if (_waypoint is { } wp)
         {
@@ -511,20 +536,58 @@ public sealed partial class Game
             seg(toScreen(a), toScreen(b), 3.2f * k, new Vector4(0.2f, 0.2f, 0.24f, 1f));
             if ((i / 3) % 2 == 0) seg(toScreen(a), toScreen(b), 1.3f * k, new Vector4(0.95f, 0.95f, 0.95f, 1f));
         }
+        // (Le stazioni e i treni no: si disegnano a ogni fotogramma sopra, vedi StationsAndTrains)
+    }
+
+    private static readonly Vector4 StationBlue = new(0.15f, 0.38f, 0.82f, 1f);
+    private static readonly Vector4 TrainColor = new(1f, 0.55f, 0.12f, 1f);
+
+    /// <summary>
+    /// Sopra la ferrovia, a ogni fotogramma: le stazioni (cartello blu col treno, ben visibile) e i treni in viaggio
+    /// (segnalino arancione allungato nel verso di marcia). <paramref name="toScreen"/> porta un punto del mondo sullo
+    /// schermo, <paramref name="dirToScreen"/> una direzione; <paramref name="show"/> dice se un punto va disegnato.
+    /// </summary>
+    private void StationsAndTrains(Func<Vector2, Vector2> toScreen, Func<Vector2, Vector2> dirToScreen, Func<Vector2, bool> show,
+                                   float k, float size)
+    {
+        var rail = Railway.Current;
+        if (!rail.Exists) return;
         foreach (var st in rail.Stations)
         {
             Vector2 p = rail.At(st.S);
-            if (!show(p)) continue;
-            StationIcon(toScreen(p), k);
+            if (show(p)) StationIcon(toScreen(p), k * size, halo: true);
         }
+        if (_trains == null) return;
+        foreach (var (pos, dir) in _trains.MapMarkers())
+            if (show(pos)) TrainMarker(toScreen(pos), dirToScreen(dir), k * size);
+    }
+
+    /// <summary>Segnalino del treno: un convoglio visto dall'alto, arancione bordato di scuro, col muso a punta.</summary>
+    private void TrainMarker(Vector2 c, Vector2 dir, float k)
+    {
+        Vector2 h = dir.LengthSquared() > 1e-6f ? Vector2.Normalize(dir) : new Vector2(0, -1);
+        Vector2 s = new(-h.Y, h.X);
+        void Body(float len, float half, float nose, Vector4 color)
+        {
+            Vector2 back = c - h * len * k, front = c + h * len * k;
+            _hud.Quad(back + s * half * k, front + s * half * k, front - s * half * k, back - s * half * k, color);
+            _hud.Triangle(front + s * half * k, front + h * nose * k, front - s * half * k, color);
+        }
+        Body(9.5f, 5.2f, 5.5f, Ink);
+        Body(8f, 3.8f, 4f, TrainColor);
+        // Le carrozze: due tacche chiare di traverso
+        foreach (float t in new[] { -3.2f, 1.6f })
+            _hud.Line(c + h * t * k + s * 3.2f * k, c + h * t * k - s * 3.2f * k, 1.3f * k, Ink with { W = 0.7f });
+        _hud.Disc(c + h * 8.5f * k, 1.6f * k, 8, White); // il faro
     }
 
     /// <summary>Simbolo della stazione: tondo blu bordato di scuro con un treno bianco visto di fronte (come sui cartelli).</summary>
-    private void StationIcon(Vector2 s, float k)
+    private void StationIcon(Vector2 s, float k, bool halo = false)
     {
-        var blue = new Vector4(0.15f, 0.38f, 0.82f, 1f);
+        var blue = StationBlue;
         void Box(float x0, float y0, float x1, float y1, Vector4 c) =>
             _hud.Quad(s + new Vector2(x0, y0) * k, s + new Vector2(x1, y0) * k, s + new Vector2(x1, y1) * k, s + new Vector2(x0, y1) * k, c);
+        if (halo) _hud.Disc(s, 12.5f * k, 24, White with { W = 0.9f }); // alone bianco: si stacca da strade e boschi
         _hud.Disc(s, 9.5f * k, 20, Ink);
         _hud.Disc(s, 8f * k, 20, blue);
         Box(-3.6f, -5.2f, 3.6f, 2.6f, White);   // cassa

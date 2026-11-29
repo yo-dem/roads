@@ -348,6 +348,19 @@ public sealed class Trains : IDisposable
         return false;
     }
 
+    /// <summary>Per le mappe: dove sta ogni treno (metà del convoglio) e la direzione in cui va.</summary>
+    public IEnumerable<(Vector2 Pos, Vector2 Dir)> MapMarkers()
+    {
+        if (!_rail.Exists) yield break;
+        float half = (LocoLength + 2f * (CarLength + Gap)) * 0.5f;
+        foreach (var t in _consists)
+        {
+            Vector2 a = _rail.At(t.Head - half), b = _rail.At(t.Head - half + 2f);
+            Vector2 d = b - a;
+            yield return (a, d.LengthSquared() > 1e-6f ? Vector2.Normalize(d) : new Vector2(0, 1));
+        }
+    }
+
     /// <summary>Test: col treno lanciato, il punto del binario <paramref name="dist"/> unità davanti al muso e la direzione.</summary>
     public Vector2? AheadOfNose(float dist, out Vector2 dir)
     {
