@@ -50,6 +50,7 @@ public static class Program
     ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
     ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
     ///   --aeroporto               l'auto parte davanti al cancello dell'aeroporto, col muso verso dentro
+    ///   --aeroporto-punto x,z     l'auto parte in quel punto dell'aeroporto (x lungo le piste, z verso le piste; il cancello è a 23,-69)
     ///   --cartello                l'auto parte davanti al palo dei cartelli più vicino, rivolta verso di lui
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
     ///   --tampona-treno distanza  come --macchinista, col treno davanti fermo a quella distanza (test del tamponamento)
@@ -187,6 +188,13 @@ public static class Program
                 case "--cartello":
                     d.AtSign = true;
                     break;
+                case "--aeroporto-punto" when i + 1 < args.Length:
+                {
+                    var xz = args[++i].Split(',').Select(v => float.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+                    d.AtAirport = true;
+                    d.AirportSpot = new Vector2(xz[0], xz[1]);
+                    break;
+                }
                 case "--macchinista":
                     d.Driver = true;
                     break;
