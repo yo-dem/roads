@@ -372,120 +372,43 @@ public sealed partial class Zone
 
     // ------------------------------------------------------------------ aerei
 
-    private static readonly Vector3[] PlaneStripes =
+    /// <summary>Livree: fusoliera chiara, fascia e dettagli in due colori che stanno bene insieme.</summary>
+    private static readonly PlaneModel.Livery[] Liveries =
     [
-        new(0.80f, 0.14f, 0.12f), new(0.14f, 0.32f, 0.70f), new(0.10f, 0.45f, 0.28f), new(0.95f, 0.62f, 0.10f), new(0.45f, 0.22f, 0.55f),
+        new(new(0.95f, 0.95f, 0.93f), new(0.78f, 0.14f, 0.12f), new(0.16f, 0.18f, 0.24f)),
+        new(new(0.95f, 0.95f, 0.93f), new(0.12f, 0.30f, 0.66f), new(0.92f, 0.70f, 0.14f)),
+        new(new(0.93f, 0.92f, 0.86f), new(0.10f, 0.42f, 0.30f), new(0.85f, 0.55f, 0.14f)),
+        new(new(0.95f, 0.95f, 0.93f), new(0.96f, 0.56f, 0.10f), new(0.22f, 0.22f, 0.26f)),
+        new(new(0.88f, 0.90f, 0.94f), new(0.40f, 0.20f, 0.52f), new(0.80f, 0.80f, 0.84f)),
+        new(new(0.80f, 0.12f, 0.12f), new(0.95f, 0.95f, 0.93f), new(0.18f, 0.18f, 0.22f)),
     ];
 
     /// <summary>
-    /// Un aereo a elica fermo: monomotore ad ala alta (coi montanti) o bimotore ad ala bassa (due gondole con le eliche).
-    /// Bianco con la fascia e la coda colorate. Locale: +Z il muso, y da terra. È un ostacolo come una casa.
+    /// Un aereo a elica fermo (vedi <see cref="PlaneModel"/>): monomotore ad ala alta o bimotore ad ala bassa, con la sua
+    /// livrea e le eliche ferme in una posizione a caso. Locale: +Z il muso. Fusoliera e gondole sono ostacoli.
     /// </summary>
     private void Plane(MeshBuilder mb, MeshBuilder glow, Airport.PlaneSpot spot)
     {
         var rng = new Random(spot.Seed);
-        var stripe = PlaneStripes[rng.Next(PlaneStripes.Length)];
-        var white = new Vector3(0.95f, 0.95f, 0.93f);
-        var glass = new Vector3(0.25f, 0.38f, 0.52f);
-        var tyre = new Vector3(0.08f, 0.08f, 0.09f);
-        var metal = new Vector3(0.6f, 0.62f, 0.65f);
-        // Muso verso spot.Angle (da +X locale dell'aeroporto): il +Z del modello va lì
+        var livery = Liveries[rng.Next(Liveries.Length)];
+        // Muso verso spot.Angle (da +X locale dell'aeroporto): il +Z del modello va lì; il +X del modello va a (fwd.Y, -fwd.X)
         float yaw = MathF.PI / 2f - spot.Angle;
-        var frame = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(spot.At.X, 0.03f, spot.At.Y) * _apFrame;
-        Vector2 fwd = new(MathF.Cos(spot.Angle), MathF.Sin(spot.Angle));
-        float len = spot.Twin ? 5.6f : 4f;
-        // Ostacolo: la fusoliera (le ali sono sopra la testa di chi passa, o basse ma sottili: conta il corpo)
-        AirBox(spot.At - fwd * 0.4f, new Vector2(len * 0.5f, spot.Twin ? 0.55f : 0.45f), spot.Angle, spot.Twin ? 2.4f : 2f);
+        Vector2 fwd = new(MathF.Cos(spot.Angle), MathF.Sin(spot.Angle)), right = new(fwd.Y, -fwd.X);
         if (spot.Twin)
-            foreach (float sx in new[] { -1.7f, 1.7f })
-                AirBox(spot.At + new Vector2(-fwd.Y, fwd.X) * sx + fwd * 0.6f, new Vector2(0.9f, 0.3f), spot.Angle);
+        {
+            AirBox(spot.At, new Vector2(3f, 0.5f), spot.Angle, 2.4f);
+            foreach (float s in new[] { -1.55f, 1.55f }) AirBox(spot.At + right * s + fwd * 0.6f, new Vector2(1.2f, 0.3f), spot.Angle, 1.1f);
+        }
+        else AirBox(spot.At, new Vector2(2.2f, 0.42f), spot.Angle, 2f);
         if (!Mine(spot.At)) return;
-        mb.Transform = glow.Transform = frame;
+        mb.Transform = glow.Transform = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateTranslation(spot.At.X, ApronL, spot.At.Y) * _apFrame;
         mb.BeginObject();
-
-        void Wheel(Vector3 at, float r)
-        {
-            var keep = mb.Transform;
-            mb.Transform = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateTranslation(at) * keep;
-            mb.AddPrism(new Vector3(0, -0.07f, 0), r, r, 0.14f, 8, tyre);
-            mb.Transform = keep;
-        }
-        void Prop(Vector3 at, float r)
-        {
-            var keep = mb.Transform;
-            mb.Transform = Matrix4x4.CreateRotationX(MathF.PI / 2f) * Matrix4x4.CreateTranslation(at) * keep;
-            mb.AddPrism(new Vector3(0, -0.1f, 0), 0.13f, 0.03f, 0.22f, 8, metal); // ogiva
-            mb.Transform = keep;
-            float a = rng.NextSingle() * MathF.PI;
-            mb.Transform = Matrix4x4.CreateRotationZ(a) * Matrix4x4.CreateTranslation(at) * keep;
-            mb.AddBox(Vector3.Zero, new Vector3(0.1f, r * 2f, 0.04f), new Vector3(0.12f, 0.12f, 0.13f));
-            mb.Transform = keep;
-        }
-
-        if (!spot.Twin)
-        {
-            // Monomotore ad ala alta
-            mb.AddBox(new Vector3(0, 0.95f, 0.4f), new Vector3(0.8f, 0.85f, 2.0f), white);          // cabina
-            mb.AddBox(new Vector3(0, 0.9f, 1.65f), new Vector3(0.7f, 0.65f, 0.6f), white);          // cofano
-            mb.AddBox(new Vector3(0, 0.95f, -1.0f), new Vector3(0.55f, 0.6f, 1.0f), white);          // coda
-            mb.AddBox(new Vector3(0, 1.0f, -1.9f), new Vector3(0.3f, 0.4f, 0.9f), white);
-            foreach (float sx in new[] { -1f, 1f })
-            {
-                mb.AddBox(new Vector3(sx * 0.405f, 0.75f, 0.2f), new Vector3(0.02f, 0.12f, 3.6f), stripe);   // fascia
-                mb.AddBox(new Vector3(sx * 0.41f, 1.15f, 0.55f), new Vector3(0.02f, 0.32f, 1.1f), glass);     // finestrini
-                mb.AddBox(new Vector3(sx * 0.55f, 0.95f, 0.75f), new Vector3(0.04f, 0.9f, 0.06f), metal);     // montante
-            }
-            mb.AddBox(new Vector3(0, 1.25f, 1.1f), new Vector3(0.7f, 0.25f, 0.05f), glass);                   // parabrezza
-            mb.AddBox(new Vector3(0, 1.42f, 0.5f), new Vector3(5.4f, 0.09f, 0.8f), white);                    // ala
-            foreach (float sx in new[] { -1f, 1f })
-                mb.AddBox(new Vector3(sx * 2.45f, 1.43f, 0.5f), new Vector3(0.5f, 0.1f, 0.82f), stripe);      // estremità
-            mb.AddBox(new Vector3(0, 1.1f, -2.15f), new Vector3(1.9f, 0.06f, 0.55f), white);                  // piano di coda
-            mb.AddBox(new Vector3(0, 1.55f, -2.2f), new Vector3(0.06f, 0.8f, 0.6f), stripe);                  // deriva
-            Prop(new Vector3(0, 0.9f, 2.02f), 0.75f);
-            foreach (float sx in new[] { -0.8f, 0.8f })
-            {
-                mb.AddBox(new Vector3(sx * 0.7f, 0.42f, 0.25f), new Vector3(0.5f, 0.05f, 0.08f), metal);     // gamba
-                Wheel(new Vector3(sx, 0.2f, 0.25f), 0.2f);
-            }
-            mb.AddBox(new Vector3(0, 0.4f, 1.55f), new Vector3(0.05f, 0.4f, 0.05f), metal);
-            Wheel(new Vector3(0, 0.16f, 1.55f), 0.16f);
-        }
-        else
-        {
-            // Bimotore ad ala bassa
-            mb.AddBox(new Vector3(0, 1.0f, 0.3f), new Vector3(0.95f, 0.95f, 3.2f), white);          // fusoliera
-            mb.AddBox(new Vector3(0, 0.95f, 2.2f), new Vector3(0.75f, 0.75f, 0.7f), white);          // muso
-            mb.AddBox(new Vector3(0, 0.9f, 2.7f), new Vector3(0.45f, 0.45f, 0.35f), white);
-            mb.AddBox(new Vector3(0, 1.15f, -1.8f), new Vector3(0.65f, 0.65f, 1.0f), white);         // coda
-            mb.AddBox(new Vector3(0, 1.25f, -2.6f), new Vector3(0.35f, 0.4f, 0.7f), white);
-            foreach (float sx in new[] { -1f, 1f })
-            {
-                mb.AddBox(new Vector3(sx * 0.48f, 0.85f, 0.3f), new Vector3(0.02f, 0.14f, 4.4f), stripe);    // fascia
-                for (int w = 0; w < 4; w++)                                                                // oblò
-                    mb.AddBox(new Vector3(sx * 0.485f, 1.2f, -0.6f + w * 0.55f), new Vector3(0.02f, 0.26f, 0.32f), glass);
-            }
-            mb.AddBox(new Vector3(0, 1.35f, 1.85f), new Vector3(0.75f, 0.28f, 0.05f), glass);                // parabrezza
-            mb.AddBox(new Vector3(0, 0.62f, 0.55f), new Vector3(7.2f, 0.12f, 1.1f), white);                  // ala
-            foreach (float sx in new[] { -1f, 1f })
-            {
-                mb.AddBox(new Vector3(sx * 3.35f, 0.63f, 0.55f), new Vector3(0.5f, 0.13f, 1.12f), stripe);
-                // Gondola del motore con l'elica e il carrello sotto
-                mb.AddBox(new Vector3(sx * 1.7f, 0.78f, 0.95f), new Vector3(0.55f, 0.5f, 1.8f), white);
-                mb.AddBox(new Vector3(sx * 1.7f, 0.78f, 1.9f), new Vector3(0.4f, 0.38f, 0.2f), stripe);
-                Prop(new Vector3(sx * 1.7f, 0.78f, 2.05f), 0.8f);
-                mb.AddBox(new Vector3(sx * 1.7f, 0.35f, 0.7f), new Vector3(0.08f, 0.45f, 0.08f), metal);
-                Wheel(new Vector3(sx * 1.7f, 0.2f, 0.7f), 0.2f);
-            }
-            mb.AddBox(new Vector3(0, 1.3f, -2.85f), new Vector3(2.6f, 0.07f, 0.65f), white);                 // piano di coda
-            mb.AddBox(new Vector3(0, 1.85f, -2.8f), new Vector3(0.07f, 1.05f, 0.8f), stripe);                // deriva
-            mb.AddBox(new Vector3(0, 0.4f, 2.3f), new Vector3(0.06f, 0.4f, 0.06f), metal);
-            Wheel(new Vector3(0, 0.16f, 2.3f), 0.16f);
-        }
+        glow.BeginObject();
+        float phase = rng.NextSingle() * MathF.PI;
+        if (spot.Twin) PlaneModel.LowWingTwin(mb, glow, livery, phase);
+        else PlaneModel.HighWing(mb, glow, livery, phase);
         mb.EndObject(building: true);
-        // Luci di posizione sulle estremità delle ali (rossa a sinistra, verde a destra), accese di notte
-        float tip = spot.Twin ? 3.6f : 2.7f, ty = spot.Twin ? 0.62f : 1.42f;
-        glow.AddBox(new Vector3(tip, ty, 0.55f), new Vector3(0.06f, 0.06f, 0.1f), new Vector3(1f, 0.1f, 0.1f));
-        glow.AddBox(new Vector3(-tip, ty, 0.55f), new Vector3(0.06f, 0.06f, 0.1f), new Vector3(0.1f, 1f, 0.2f));
+        glow.EndObject(new Vector3(-3.8f, 0f, -3.1f), new Vector3(3.8f, 2.6f, 3.1f), building: true);
         mb.Transform = glow.Transform = _apFrame;
     }
 }

@@ -469,7 +469,7 @@ public sealed partial class Zone
         foreach (var p in _ap!.Planes)
         {
             if (p.At.Y < Airport.Apron.Min.Y + 2f) continue;
-            float wx = p.Twin ? 1.7f : 0.8f, wz = p.Twin ? 0.7f : 0.25f;
+            float wx = p.Twin ? 1.55f : 0.86f, wz = p.Twin ? 0.6f : 0.25f; // (dove stanno le ruote, vedi PlaneModel)
             foreach (float s in new[] { -1f, 1f })
                 foreach (float dz in new[] { -0.3f, 0.3f })
                 {

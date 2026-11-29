@@ -963,8 +963,10 @@ public sealed partial class Game : IDisposable
                 _camFloor = floor >= _camFloor ? floor : Noise.Lerp(_camFloor, floor, Noise.Damp(4f, dt));
                 _camera.Floor = _camFloor;
             }
-            // Guardando il cielo da sotto il personaggio sta davanti alla camera: diventa quasi trasparente
-            _kidAlpha = 1f - 0.8f * Noise.Smooth(0.06f, 0.4f, _camera.LookUp);
+            // Guardando il cielo da sotto, o con la camera addosso (stretti contro un muro), il personaggio sta davanti alla
+            // camera: diventa quasi trasparente
+            float near = Vector3.Distance(_camera.Position, _camera.Target);
+            _kidAlpha = MathF.Min(1f - 0.8f * Noise.Smooth(0.06f, 0.4f, _camera.LookUp), 0.15f + 0.85f * Noise.Smooth(0.5f, 1.3f, near));
         }
         UpdateMap(dt);
         if (_engine != null) _engine.Horn = !_onFoot && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
@@ -1817,7 +1819,9 @@ public sealed partial class Game : IDisposable
         float len = Vector3.Distance(origin, desired);
         if (len < 0.01f) { _camera.ClipPoint = null; return; }
         Vector3 dir = (desired - origin) / len;
-        float minDist = MathF.Min(len, _onFoot ? 1.4f : 3f); // mai dentro il giocatore (o l'auto)
+        // A piedi la camera si avvicina al personaggio fin quasi alla sua testa piuttosto che entrare in un muro e
+        // vedere dall'altra parte (il personaggio, così vicino, diventa trasparente: vedi _kidAlpha)
+        float minDist = MathF.Min(len, _onFoot ? 0.3f : 3f);
         float want = FreeAlong(origin, dir, len) is { } free ? MathF.Max(free, minDist) : len;
         _clipDist = want < MathF.Min(_clipDist, len) ? want : MathF.Min(want, MathF.Min(_clipDist, len) + 5f * dt);
         if (_clipDist >= len - 0.01f)
