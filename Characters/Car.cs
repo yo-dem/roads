@@ -180,6 +180,13 @@ public sealed class Car : IDisposable
     public bool Handbrake;
     /// <summary>Direzione in cui l'auto si muove davvero (diversa dal muso quando derapa).</summary>
     public float TravelYaw => _travelYaw;
+
+    /// <summary>
+    /// Dove la camera da dietro deve stare alle spalle: di solito la direzione di marcia; durante l'inversione a U il muso,
+    /// così la camera gira insieme all'auto (dalla stessa parte) e a fine manovra è già dietro, senza il giro di 180° di
+    /// colpo (che, essendo esattamente mezzo giro, poteva partire da una parte o dall'altra e confondere la visuale).
+    /// </summary>
+    public float CameraYaw => _manoeuvre == Manoeuvre.UTurn ? Yaw : _travelYaw;
     /// <summary>Angolo di derapata: quanto il muso è girato rispetto alla direzione di marcia (rad).</summary>
     public float DriftAngle => Noise.WrapAngle(Yaw - _travelYaw);
     private float _slopePitch, _slopeRoll, _tilt, _roll;

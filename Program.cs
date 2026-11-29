@@ -28,7 +28,7 @@ public static class Program
     ///   --punto x,z               punto da raggiungere già scelto (come un clic sulla mappa)
     ///   --salto secondi           (ripetibile) a piedi preme spazio: salto
     ///   --wasd x,y[,finoA]        a piedi tiene premuti WASD (x: D=+1 A=-1, y: W=+1 S=-1); ripetibile, tratti in ordine
-    ///   --mouse pixel/s[,finoA]   muove il mouse in orizzontale (in auto sterza, a piedi gira la visuale); ripetibile, tratti in ordine
+    ///   --mouse pixel/s[,finoA]   muove il mouse in orizzontale (a piedi e in treno gira la visuale; in auto non fa niente); ripetibile, tratti in ordine
     ///   --mouse-y pixel/s[,finoA] muove il mouse in verticale (a piedi: negativo = mouse in su, la camera scende e guarda in su)
     ///   --msaa N                  campioni di antialiasing (di serie 4; 1 = spento)
     ///   --profilo                 VSync spento e tempi medi di ogni fase del fotogramma in console, ogni 3 s
