@@ -195,7 +195,8 @@ public sealed class Car : IDisposable
     /// <summary>Quanto stridono le gomme (0..1): cresce con l'angolo di derapata e con la velocità.</summary>
     public float Skid { get; private set; }
 
-    private readonly CarModel _model;
+    private CarModel _model;          // (si rifà dal meccanico: colore e gomme nuove)
+    private readonly GL _gl;
 
     // ------------------------------------------------------------------ modello
 
@@ -211,7 +212,7 @@ public sealed class Car : IDisposable
 
     /// <summary>Carrozzeria e colore (l'auto di partenza è l'utilitaria rossa; rubandone una si prende la sua).</summary>
     public BodyStyle Style => _model.Style;
-    public Vector3 Paint { get; }
+    public Vector3 Paint { get; private set; }
     /// <summary>Mezza larghezza e mezza lunghezza dell'ingombro vero (ruote e paraurti compresi), per gli urti tra veicoli.</summary>
     public float HalfWidth { get; }
     public float HalfLength { get; }
@@ -360,6 +361,90 @@ public sealed class Car : IDisposable
                                            * Matrix4x4.CreateTranslation(w.Pos)));
     }
 
+    // ------------------------------------------------------------------ dal meccanico
+
+    /// <summary>Le gomme montate (si cambiano dal meccanico).</summary>
+    public TyreType Tyres { get; private set; } = TyreType.Stradali;
+
+    /// <summary>Fondo su cui si viaggia, per le gomme.</summary>
+    private enum Ground { Paved, Dirt, Grass, Snow }
+
+    /// <summary>
+    /// Velocità massima e tenuta (quanto in fretta la marcia segue il muso: sotto 1 si scivola) per gomme e fondo.
+    /// Le stradali sono quelle di sempre (1 dappertutto); le altre guadagnano dove sono fatte per andare e perdono altrove.
+    /// </summary>
+    private static (float Speed, float Grip) TyreFactors(TyreType t, Ground g) => (t, g) switch
+    {
+        (TyreType.Sportive, Ground.Paved) => (1.12f, 1.4f),
+        (TyreType.Sportive, Ground.Dirt) => (0.85f, 0.4f),
+        (TyreType.Sportive, Ground.Grass) => (0.75f, 0.3f),
+        (TyreType.Sportive, Ground.Snow) => (0.85f, 0.25f),
+        (TyreType.Fuoristrada, Ground.Paved) => (0.92f, 0.9f),
+        (TyreType.Fuoristrada, Ground.Dirt) => (1.1f, 1.3f),
+        (TyreType.Fuoristrada, Ground.Grass) => (1.15f, 1.3f),
+        (TyreType.Fuoristrada, Ground.Snow) => (1.0f, 1.0f),
+        (TyreType.Invernali, Ground.Paved) => (0.97f, 0.95f),
+        (TyreType.Invernali, Ground.Snow) => (1.1f, 1.5f),
+        _ => (1f, 1f),
+    };
+
+    private float _tyreSpeed = 1f, _tyreGrip = 1f, _groundTimer;
+
+    /// <summary>Ogni tanto guarda su che fondo si è (asfalto, sterrato, prato, neve) e aggiorna l'effetto delle gomme.</summary>
+    private void UpdateTyreGrip(WorldMap world, float dt)
+    {
+        if ((_groundTimer -= dt) > 0f) return;
+        _groundTimer = 0.2f;
+        Ground ground;
+        if (Terrain.BiomeAt(Position.X, Position.Z) == Biome.Snowy) ground = Ground.Snow; // la neve, dappertutto lassù
+        else if (world.BridgeUnder(Position) != null) ground = Ground.Paved;
+        else ground = world.SurfaceAt(Position) switch
+        {
+            RoadKind.Dirt => Ground.Dirt,
+            null => Ground.Grass,
+            _ => Ground.Paved,
+        };
+        (_tyreSpeed, _tyreGrip) = TyreFactors(Tyres, ground);
+    }
+
+    /// <summary>Il modello si rifà (colore o gomme nuove): le ruote perse tornano tutte al loro posto.</summary>
+    private void RebuildModel()
+    {
+        var style = _model.Style;
+        _model.Dispose();
+        _model = new CarModel(_gl, Paint, style, tyres: Tyres);
+        Array.Clear(_missing);
+        LostWheels = 0;
+    }
+
+    /// <summary>Dal meccanico: gomme nuove del tipo scelto, su tutte e quattro le ruote (anche quelle che mancavano).</summary>
+    public void FitTyres(TyreType tyres)
+    {
+        Tyres = tyres;
+        RebuildModel();
+        _groundTimer = 0f;
+    }
+
+    /// <summary>Dal meccanico: riparazione completa. Vita piena (via fumo, fiamme e sterzo matto), ruote rimontate.</summary>
+    public void Repair()
+    {
+        Health = 1f;
+        _pull = 0f;
+        if (LostWheels > 0) RebuildModel();
+    }
+
+    /// <summary>Dal meccanico: carrozzeria riverniciata del colore dato.</summary>
+    public void Repaint(Vector3 paint)
+    {
+        Paint = paint;
+        int lost = LostWheels;
+        var missing = (bool[])_missing.Clone();
+        RebuildModel();
+        // (riverniciare non rimonta le ruote: restano quelle che mancavano)
+        Array.Copy(missing, _missing, missing.Length);
+        LostWheels = lost;
+    }
+
     // ------------------------------------------------------------------ salto dal ponticello
 
     private const float JumpSpeed = 7f;    // u/s: passando il colmo di un ponte più forte di così si stacca da terra
@@ -480,6 +565,7 @@ public sealed class Car : IDisposable
         _travelYaw = yaw;
 
         Paint = paint ?? new Vector3(0.92f, 0.26f, 0.22f);
+        _gl = gl;
         _model = new CarModel(gl, Paint, style);
         _missing = new bool[_model.WheelCount];
         (HalfWidth, HalfLength) = VehicleBox.Size(style);
@@ -730,7 +816,8 @@ public sealed class Car : IDisposable
     {
         _time += dt;
         _idleShake = Noise.Lerp(_idleShake, EngineOn ? 1f : 0f, Noise.Damp(6f, dt));
-        float maxSpeed = (slow ? MathF.Min(SlowSpeed, _topSpeed) : _topSpeed) * Performance; // malridotta, va più piano
+        UpdateTyreGrip(world, dt);
+        float maxSpeed = (slow ? MathF.Min(SlowSpeed, _topSpeed) : _topSpeed) * Performance * _tyreSpeed; // malridotta, va più piano; e le gomme
 
         // --- Comandi: sterzo e gas. Niente aiuti: l'auto va dove la si guida.
         float wantSpeed = 0f;
@@ -877,7 +964,7 @@ public sealed class Car : IDisposable
         {
             // Guida (e derapata): modello a bicicletta, la rotazione dipende dalla velocità (niente rotazioni sul posto).
             // Aderenza: crolla col freno a mano in velocità, poi torna piano (uscita morbida dalla derapata)
-            float gripTarget = handbrake && _speed > DriftMinSpeed ? GripDrift : GripFull;
+            float gripTarget = handbrake && _speed > DriftMinSpeed ? GripDrift : GripFull * _tyreGrip; // (le gomme e il fondo)
             if (MathF.Abs(_speed) < 1f) gripTarget = GripFull;
             _grip = Noise.Lerp(_grip, gripTarget, Noise.Damp(gripTarget < _grip ? 12f : GripRecover, dt));
             float slip = Math.Clamp((GripFull - _grip) / (GripFull - GripDrift), 0f, 1f);

@@ -48,6 +48,7 @@ public static class Program
     ///   --vita v                  vita di partenza dell'auto, da 0 (da riparare) a 1 (nuova)
     ///   --ponte                   l'auto parte 40 unità prima del ponte più vicino, puntata ad attraversarlo (test del salto)
     ///   --garage                  l'auto parte ferma davanti all'officina più vicina, col muso verso l'ingresso
+    ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
     ///   --tampona-treno distanza  come --macchinista, col treno davanti fermo a quella distanza (test del tamponamento)
     ///   --treno-dietro distanza   come --macchinista, col treno dietro lanciato a quella distanza (test di retromarcia e scontro frontale)
     ///   --pilota secondi          fino a quell'istante lo sterzo tiene da solo l'auto in corsia (per provare le derapate)
@@ -168,6 +169,12 @@ public static class Program
                 case "--garage":
                     d.AtGarage = true;
                     break;
+                case "--tasto" when i + 1 < args.Length:
+                {
+                    var keyAt = args[++i].Split('@');
+                    d.Keys.Add((Enum.Parse<Silk.NET.Input.Key>(keyAt[0], ignoreCase: true), float.Parse(keyAt[1], CultureInfo.InvariantCulture)));
+                    break;
+                }
                 case "--macchinista":
                     d.Driver = true;
                     break;

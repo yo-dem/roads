@@ -17,6 +17,9 @@ public enum BodyStyle
     Tractor,
 }
 
+/// <summary>Le gomme che si possono montare dal meccanico: cambiano tenuta e velocità secondo il fondo (vedi Car).</summary>
+public enum TyreType { Stradali, Sportive, Fuoristrada, Invernali }
+
 /// <summary>
 /// Le mesh di un veicolo (carrozzeria di un colore, fari, stop, luci di retromarcia, ruote): una per carrozzeria e
 /// colore, condivisa da tutti i veicoli che la usano. Il modello guarda verso +Z locale, a scala 1 (la scala la mette
@@ -43,7 +46,7 @@ public sealed class CarModel : IDisposable
     private static readonly Vector3 HeadColor = new(1f, 0.95f, 0.7f);
     private static readonly Vector3 TailColor = new(1f, 0.45f, 0.1f);
 
-    public CarModel(GL gl, Vector3 paint, BodyStyle style = BodyStyle.Hatch, int seed = 5)
+    public CarModel(GL gl, Vector3 paint, BodyStyle style = BodyStyle.Hatch, int seed = 5, TyreType tyres = TyreType.Stradali)
     {
         Style = style;
         Paint = paint;
@@ -68,7 +71,15 @@ public sealed class CarModel : IDisposable
             float r = style == BodyStyle.Sport ? 0.21f : WheelRadius, w = style == BodyStyle.Sport ? 0.25f : WheelWidth;
             float z = style == BodyStyle.Wagon ? 0.58f : style == BodyStyle.Sport ? 0.55f : 0.5f;
             float x = style == BodyStyle.Sport ? 0.5f : WheelX;
-            var wheel = BuildWheel(gl, r, w, hub: 0.09f, lugs: 0);
+            // Il tipo di gomme si vede: sportive larghe col cerchio rosso, fuoristrada tassellate, invernali col cerchio
+            // azzurro ghiaccio
+            var wheel = tyres switch
+            {
+                TyreType.Sportive => BuildWheel(gl, r, w + 0.04f, hub: 0.1f, lugs: 0, new Vector3(0.85f, 0.12f, 0.10f)),
+                TyreType.Fuoristrada => BuildWheel(gl, r, w + 0.02f, hub: 0.08f, lugs: 9, new Vector3(0.42f, 0.42f, 0.38f)),
+                TyreType.Invernali => BuildWheel(gl, r, w, hub: 0.09f, lugs: 0, new Vector3(0.62f, 0.82f, 0.98f)),
+                _ => BuildWheel(gl, r, w, hub: 0.09f, lugs: 0),
+            };
             foreach (float sx in new[] { -1f, 1f })
                 foreach (float sz in new[] { -1f, 1f })
                     _wheels.Add((wheel, new Vector3(sx * x, r, sz * z), r, sz > 0));

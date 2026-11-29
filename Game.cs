@@ -63,6 +63,7 @@ public sealed class DebugOptions
     public float? TrainAhead;      // con Driver: il treno davanti fermo a questa distanza (test del tamponamento)
     public float? TrainBehind;     // con Driver: il treno dietro arriva lanciato da questa distanza (test della retromarcia)
     public List<float> Jumps { get; } = new();                    // istanti in cui premere spazio a piedi (test)
+    public List<(Silk.NET.Input.Key Key, float At)> Keys { get; } = new(); // tasti da premere a quegli istanti (test)
     public List<(Vector2 Move, float Until)> Moves { get; } = new(); // WASD simulati: X = A/D, Y = S/W (test)
     public List<(float PixelsPerSecond, float Until)> MouseSteer { get; } = new(); // mouse simulato in auto (test)
     public List<(float PixelsPerSecond, float Until)> MouseY { get; } = new();     // mouse simulato in verticale (test)
@@ -153,32 +154,7 @@ public sealed partial class Game : IDisposable
         _input = _window.CreateInput();
         _keyboard = _input.Keyboards[0];
         SetupGamepads();
-        _keyboard.KeyDown += (_, key, _) =>
-        {
-            // Esc mette in pausa (e libera il mouse); in pausa Esc esce, un altro tasto o un clic riprende
-            if (key == Key.Escape && _garage != null && !_paused) { LeaveGarage(); return; } // nel garage Esc fa uscire
-            if (_garage != null && !_paused && GarageKey(key)) return; // nel garage le frecce scelgono nel pannello
-            if (key == Key.Escape) { if (_paused) _window.Close(); else _paused = true; return; }
-            if (_paused) { _paused = false; return; }
-            // La visuale cambia solo con questi tasti e resta quella scelta
-            // Tasti: E sali/scendi, F fari, H clacson (vedi sotto), V visuale, Shift corsa, Ctrl passo lento, spazio salto
-            if (key is Key.Number1 or Key.Keypad1) _farView = false;
-            if (key is Key.Number2 or Key.Keypad2) _farView = true;
-            if (key == Key.V) _farView = !_farView;
-            // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
-            if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
-            if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
-            if (key == Key.F && !_onFoot) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
-            else if (key == Key.F && _onTrain && _trains != null) _trains.Headlights = !_trains.Headlights; // in treno: i fari del treno
-            if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
-            if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
-            if (key == Key.M) _bigMap = !_bigMap; // mappa dell'isola a tutto schermo
-            if (key == Key.C) // cambia personaggio (con Shift: il precedente)
-            {
-                _kid.CycleCharacter(_keyboard.IsKeyPressed(Key.ShiftLeft) || _keyboard.IsKeyPressed(Key.ShiftRight) ? -1 : 1);
-                Console.WriteLine($"Personaggio: {_kid.Character}");
-            }
-        };
+        _keyboard.KeyDown += (_, key, _) => HandleKey(key); // (anche i tasti dei test, --tasto, passano di qui)
         // Il mouse serve solo alla visuale: rotella = distanza, tasto destro trascinato = rotazione
         foreach (var mouse in _input.Mice)
         {
@@ -309,6 +285,34 @@ public sealed partial class Game : IDisposable
         if (_debug.Health is { } life) _player.SetHealthForTest(life);
         _camera.Snap(_player.Position, chase: !_farView, _player.Yaw);
         if (!_debug.Mute) _engine = new EngineSound();
+    }
+
+    /// <summary>Un tasto premuto (vero o simulato dai test con --tasto).</summary>
+    private void HandleKey(Key key)
+    {
+        // Esc mette in pausa (e libera il mouse); in pausa Esc esce, un altro tasto o un clic riprende
+        if (key == Key.Escape && _garage != null && !_paused) { LeaveGarage(); return; } // nel garage Esc fa uscire
+        if (_garage != null && !_paused && GarageKey(key)) return; // nel garage le frecce scelgono nel pannello
+        if (key == Key.Escape) { if (_paused) _window.Close(); else _paused = true; return; }
+        if (_paused) { _paused = false; return; }
+        // La visuale cambia solo con questi tasti e resta quella scelta
+        // Tasti: E sali/scendi, F fari, H clacson (vedi sotto), V visuale, Shift corsa, Ctrl passo lento, spazio salto
+        if (key is Key.Number1 or Key.Keypad1) _farView = false;
+        if (key is Key.Number2 or Key.Keypad2) _farView = true;
+        if (key == Key.V) _farView = !_farView;
+        // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
+        if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
+        if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
+        if (key == Key.F && !_onFoot) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
+        else if (key == Key.F && _onTrain && _trains != null) _trains.Headlights = !_trains.Headlights; // in treno: i fari del treno
+        if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
+        if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
+        if (key == Key.M) _bigMap = !_bigMap; // mappa dell'isola a tutto schermo
+        if (key == Key.C) // cambia personaggio (con Shift: il precedente)
+        {
+            _kid.CycleCharacter(_keyboard.IsKeyPressed(Key.ShiftLeft) || _keyboard.IsKeyPressed(Key.ShiftRight) ? -1 : 1);
+            Console.WriteLine($"Personaggio: {_kid.Character}");
+        }
     }
 
     // ------------------------------------------------------------------ mappe (tasti 3 e 4)
@@ -508,6 +512,8 @@ public sealed partial class Game : IDisposable
             _camera.Distance = Math.Clamp(_camera.Distance + (pad.ZoomOut ? 12f : -12f) * dt, 8f, 32f);
         bool jumpPressed = _jumpQueued || (_debug.Jumps.Count > 0 && _time >= _debug.Jumps[0] && _debug.Jumps.Remove(_debug.Jumps[0]));
         _jumpQueued = false;
+        for (int i = _debug.Keys.Count - 1; i >= 0; i--) // (test: --tasto)
+            if (_time >= _debug.Keys[i].At) { var key = _debug.Keys[i].Key; _debug.Keys.RemoveAt(i); HandleKey(key); }
         if (_debug.Moves.Count > 0 && _time > 0.5f)
             foreach (var (move, until) in _debug.Moves)
                 if (_time < until) { (moveX, moveY) = (move.X, move.Y); break; }
@@ -779,7 +785,7 @@ public sealed partial class Game : IDisposable
             // Freno a mano (spazio): tirato in velocità con lo sterzo fa entrare in curva in derapata
             _player.Handbrake = _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake
                                 || (_time >= _debug.HandbrakeFrom && _time < _debug.HandbrakeUntil);
-            if (_garage != null) UpdateGarage(dt, steerIn, moveY); // nel garage l'auto sta sulla pedana (vedi Game.Garage.cs)
+            if (_garage != null) UpdateGarage(dt, pad.SteerX); // nel garage l'auto sta sulla pedana (vedi Game.Garage.cs)
             else
                 _player.Update(dt, new Vector2(steerIn, throttleIn), slow, _world, _particles);
         }
