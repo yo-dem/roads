@@ -192,6 +192,7 @@ public sealed partial class Game : IDisposable
                 if (_rightHeld)
                 {
                     _camera.Yaw -= delta.X * 0.008f;
+                    _manualYawAt = _time;
                     _camera.Pitch = Math.Clamp(_camera.Pitch + delta.Y * 0.005f, 0.3f, 1.4f);
                 }
             };
@@ -469,8 +470,8 @@ public sealed partial class Game : IDisposable
         _time += dt;
 
         // Rotazione della visuale lontana
-        if (_keyboard.IsKeyPressed(Key.Q)) _camera.Yaw -= 1.8f * dt;
-        if (_keyboard.IsKeyPressed(Key.R)) _camera.Yaw += 1.8f * dt; // (E sale e scende dall'auto)
+        if (_keyboard.IsKeyPressed(Key.Q)) { _camera.Yaw -= 1.8f * dt; _manualYawAt = _time; }
+        if (_keyboard.IsKeyPressed(Key.R)) { _camera.Yaw += 1.8f * dt; _manualYawAt = _time; } // (E sale e scende dall'auto)
 
         // Tastiera = guida "da gioco di auto" in entrambe le visuali: sterzo e gas relativi all'auto
         // Guida con le frecce o con WASD (W gas, S freno/retro, A/D sterzo): i due insiemi si possono usare insieme
@@ -812,6 +813,10 @@ public sealed partial class Game : IDisposable
         // A piedi la visuale da dietro segue il personaggio come se fosse una mini auto
         // In treno la camera sta dietro la carrozza, larga come dietro l'auto (walk: false)
         _fov = Noise.Lerp(_fov, !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
+        // In treno, dall'alto, la camera si allontana (di più quanto più si va forte): si vede il convoglio intero
+        float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(_trains.RideView.Speed * 0.7f, 10f) : 0f;
+        _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
+        _camera.Extra = _trainZoom;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (!_onTrain)
         {
@@ -1728,6 +1733,8 @@ public sealed partial class Game : IDisposable
     /// <summary>
     /// Il posto più vicino a dove si è e si guarda (nel corridoio accanto alla fila, entro un passo e mezzo), -1 se nessuno.
     /// </summary>
+    private float _manualYawAt = float.MinValue; // ultimo istante in cui si è girata a mano la visuale dall'alto
+    private float _trainZoom;  // distanza in più della visuale dall'alto in treno (il convoglio è lungo e veloce)
     private float _trainShake; // scossone dopo uno schianto del treno: 1 forte, cala a 0 in meno di un secondo
 
     /// <summary>La camera dentro il treno, che trema con lo scossone (occhi e punto guardato insieme, a scatti).</summary>
@@ -1792,7 +1799,6 @@ public sealed partial class Game : IDisposable
         _trains.Inside = !_farView;
         if (_farView)
         {
-            var (pos, yaw) = _trains.Seat;
             if (_seat >= 0)
             {
                 var s = Trains.Seats[_seat];
@@ -1806,8 +1812,17 @@ public sealed partial class Game : IDisposable
             }
             else _kid.Position = W(_cabin.X, Trains.Floor, _cabin.Y);
             _kid.Yaw = carYaw + (_seat >= 0 ? 0f : _cabinYaw);
+            // La camera guarda il treno intero (non solo il proprio vagone)
+            // da più lontano (vedi _trainZoom); in curva gira piano alle spalle del convoglio,
+            // così davanti c'è sempre il binario. Girata a mano (Q/R, tasto destro, levetta) resta dov'è per un po'
+            var (center, dir, speed) = _trains.RideView;
+            float heading = MathF.Atan2(dir.X, dir.Y);
+            // (niente anticipo: la camera è già alle spalle del treno, davanti c'è il binario; i vagoni vicini alla camera
+            // sembrano più lunghi, così il punto guardato sta appena dietro la metà del convoglio)
+            Vector3 aim = center - new Vector3(dir.X, 0f, dir.Y) * 2f;
             _camera.Unfix();
-            _camera.Update(dt, pos, chase: false, yaw);
+            _camera.Update(dt, aim, chase: false, heading);
+            _camera.FollowFar(heading, Noise.Smooth(2f, 4f, _time - _manualYawAt) * Noise.Smooth(0.3f, 2f, speed), dt);
             return;
         }
 

@@ -63,7 +63,7 @@ public sealed class IsoCamera
     }
     public float EffectiveDistance => _eye is { } eye
         ? Vector3.Distance(eye, Target)
-        : Noise.Lerp(Distance, Noise.Lerp(ChaseDistance, WalkDistance, Walk), Chase)
+        : Noise.Lerp(Distance + Extra, Noise.Lerp(ChaseDistance, WalkDistance, Walk), Chase)
           * (1f - LookUpCloser * Noise.Smooth(0f, -MinWalkPitch, LookUp));
 
     // Visuale fissa (dentro il vagone): occhio e punto guardato li decide il gioco, fotogramma per fotogramma
@@ -186,6 +186,22 @@ public sealed class IsoCamera
 
         Vector3 aim = target + new Vector3(0, Noise.Lerp(0.8f, Noise.Lerp(ChaseLift, WalkLift, Walk), Chase), 0);
         Target = Vector3.Lerp(Target, aim, Noise.Damp(Noise.Lerp(5f, 9f, Chase), dt));
+    }
+
+    /// <summary>
+    /// Distanza in più nella vista dall'alto, oltre a quella scelta con la rotella (il treno è lungo e veloce: lo si
+    /// guarda da più lontano). La decide il gioco, la camera ci arriva morbida.
+    /// </summary>
+    public float Extra;
+
+    /// <summary>
+    /// Vista dall'alto: gira piano la camera alle spalle di <paramref name="heading"/> (il treno in curva lungo
+    /// l'anello), così davanti si vede sempre il binario. <paramref name="rate"/> 0 = ferma, 1 = segue con calma.
+    /// </summary>
+    public void FollowFar(float heading, float rate, float dt)
+    {
+        if (rate <= 0f || Chase > 0.5f) return;
+        Yaw += Noise.WrapAngle(heading + MathF.PI - Yaw) * Noise.Damp(0.7f * rate, dt);
     }
 
     public Matrix4x4 View => Matrix4x4.CreateLookAt(Position, LookAt, Vector3.UnitY);

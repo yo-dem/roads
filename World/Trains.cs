@@ -208,6 +208,21 @@ public sealed class Trains : IDisposable
         }
     }
 
+    /// <summary>
+    /// Per la visuale da fuori: il centro del treno su cui si viaggia (a metà convoglio, all'altezza del tetto), la
+    /// direzione di marcia lì e la velocità.
+    /// </summary>
+    public (Vector3 Center, Vector2 Dir, float Speed) RideView
+    {
+        get
+        {
+            var t = Ride;
+            float mid = _rail.Wrap(t.Head - TrainLength * 0.5f);
+            Vector2 c = _rail.At(mid), d = _rail.Tangent(mid);
+            return (new Vector3(c.X, _rail.TrackY(mid, c) + 1.2f, c.Y), d, t.Speed);
+        }
+    }
+
     /// <summary>Lato della banchina rispetto alla carrozza (+1 destra della marcia), se il treno è fermo.</summary>
     public float PlatformSide => StoppedAt?.Side ?? 1f;
 

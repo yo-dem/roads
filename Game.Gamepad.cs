@@ -117,6 +117,6 @@ public sealed partial class Game
     {
         if (look == Vector2.Zero) return;
         if (_onFoot) LookAround(look * PadLookSpeed * dt); // come il mouse: levetta in su = mouse in su
-        else if (_farView) _camera.Yaw -= look.X * 1.8f * dt;
+        else if (_farView) { _camera.Yaw -= look.X * 1.8f * dt; if (MathF.Abs(look.X) > 0.1f) _manualYawAt = _time; }
     }
 }
