@@ -19,6 +19,7 @@ public sealed class DriftLine
 
     private readonly List<Vector3> _points = new();
     private readonly List<float> _cum = new();
+    private bool _keepOffset; // la linea resta allo scostamento dalla mezzeria in cui si è (inversione a U)
 
     public float Length => _cum.Count > 0 ? _cum[^1] : 0f;
 
@@ -109,14 +110,15 @@ public sealed class DriftLine
                 return done;
             }
             float nd = next.A == node ? 1f : -1f;
-            c = new Cursor(next, next.A == node ? 0f : next.Length, nd, NearestLane(next, nd, c.Lane));
+            // (inversione a U: si resta allo stesso scostamento dalla mezzeria, niente aggiustamenti di corsia)
+            c = new Cursor(next, next.A == node ? 0f : next.Length, nd, _keepOffset ? c.Lane : NearestLane(next, nd, c.Lane));
         }
     }
 
     /// <summary>
     /// Su quale strada è l'auto? (Si preferisce quella allineata alla direzione di marcia.) False se non è in strada.
     /// </summary>
-    private static bool Locate(Vector3 pos, Vector3 travel, out Cursor cursor)
+    private static bool Locate(Vector3 pos, Vector3 travel, out Cursor cursor, bool keepOffset = false)
     {
         cursor = default;
         var t = new Vector2(travel.X, travel.Z);
@@ -129,7 +131,8 @@ public sealed class DriftLine
         // Corsia: tra quelle del proprio verso, la più vicina a dove sta l'auto (sui viali si cambia corsia liberamente;
         // sui doppi sensi si torna a destra)
         float side = Vector2.Dot(p - hit.Point, RightOf(hit.Edge.Tangent(hit.S) * dir));
-        cursor = new Cursor(hit.Edge, hit.S, dir, NearestLane(hit.Edge, dir, side));
+        // Con keepOffset (inversione a U) invece si resta dove si è: niente cambio né aggiustamento di corsia
+        cursor = new Cursor(hit.Edge, hit.S, dir, keepOffset ? side : NearestLane(hit.Edge, dir, side));
         return true;
     }
 
@@ -139,12 +142,12 @@ public sealed class DriftLine
     /// </summary>
     public static DriftLine? AlongRoad(Vector3 pos, Vector3 travel, float length, bool anywhere = false)
     {
-        if (!Locate(pos, travel, out var c)) return null;
+        if (!Locate(pos, travel, out var c, keepOffset: anywhere)) return null;
         if (anywhere)
         {
             // Inversione chiesta col suo comando (spazio + indietro): si fa sempre, anche vicino o dentro un incrocio,
-            // seguendo la propria corsia (agli incroci si va dritti; in fondo a un vicolo ci si ferma)
-            var open = new DriftLine();
+            // restando allo scostamento dalla mezzeria in cui si è (agli incroci si va dritti; in fondo a un vicolo ci si ferma)
+            var open = new DriftLine { _keepOffset = true };
             open.Follow(c, length, stopAtJunction: false, out var stop, out bool closed);
             if (closed) open.Add(To3(stop.Edge.At(stop.S) + stop.Edge.Tangent(stop.S) * stop.Dir * DeadEndOverrun));
             return open._points.Count >= 2 ? open : null;
