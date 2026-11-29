@@ -59,6 +59,7 @@ public sealed class DebugOptions
     public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
     public bool AtSign;            // l'auto parte davanti al palo dei cartelli più vicino (test)
+    public bool SitTest;           // appena a piedi ci si siede sulla seduta più vicina (test)
     public bool Platform;          // appena a piedi, il personaggio va sulla banchina dove è fermo il treno (test)
     public bool FaceHead;          // salito in treno, il personaggio guarda verso la locomotiva (test del cambio carrozza)
     public bool Driver;            // salito in treno, si va subito al posto del macchinista e si guida (test)
@@ -764,6 +765,18 @@ public sealed partial class Game : IDisposable
         if (_onFoot)
         {
             // L'auto resta parcheggiata a motore spento.
+            if (_debug.SitTest && !_kid.Busy && !_onTrain && !_kid.Seated)
+            {
+                // Test: davanti alla seduta più vicina (entro 80), poi E: ci si siede
+                _debug.SitTest = false;
+                if (_world.NearestSeat(_kid.Position, 80f) is { } near)
+                {
+                    var front = near.Pos + new Vector3(MathF.Sin(near.Yaw), 0f, MathF.Cos(near.Yaw)) * 0.5f;
+                    _kid.Position = front with { Y = _world.GroundHeight(front) };
+                    HandleKey(Key.E);
+                    Console.WriteLine($"Test: seduti in {near.Pos.X:F1}, {near.Pos.Z:F1}");
+                }
+            }
             if (_debug.Platform && !_kid.Busy && !_onTrain && !_boarding && _trains != null
                 && _trains.AlightPoint(out var platform, out float platformYaw))
             {
@@ -781,7 +794,13 @@ public sealed partial class Game : IDisposable
             if (!_onTrain && jumpPressed) _kid.Jump();
             _player.Handbrake = false;
             _player.Update(dt, Vector2.Zero, false, _world, _particles);
-            if (!_onTrain) _kid.Update(dt, input, slow, _world, _particles, BlockedByOwnCars, sprint: sprint && !slow);
+            if (_kid.Seated)
+            {
+                // Seduti: si resta fermi; muovendosi ci si alza
+                _kid.SitTick(dt);
+                if (MathF.Abs(moveX) + MathF.Abs(moveY) > 0.3f) StandFromSeat();
+            }
+            else if (!_onTrain) _kid.Update(dt, input, slow, _world, _particles, BlockedByOwnCars, sprint: sprint && !slow);
             if (_kid.Hidden && _boarding)
             {
                 // Il saltello sulla carrozza è finito: si è dentro, davanti alla porta, rivolti verso i sedili
@@ -1582,6 +1601,22 @@ public sealed partial class Game : IDisposable
             return;
         }
 
+        // Seduti: ci si alza, davanti alla seduta
+        if (_kid.Seated)
+        {
+            StandFromSeat();
+            return;
+        }
+        // Vicino a una sedia o a una panchina (più vicino che a una portiera): ci si siede
+        var seat = _world.NearestSeat(_kid.Position, SeatReach);
+        if (seat is { } st && !NearerDoor(Vector2.Distance(new Vector2(st.Pos.X, st.Pos.Z), new Vector2(_kid.Position.X, _kid.Position.Z))))
+        {
+            _kid.Sit(st.Pos, st.Yaw);
+            _seatAt = st;
+            Console.WriteLine("Seduti");
+            return;
+        }
+
         // Si risale dalla portiera più vicina, se si è abbastanza vicini a una delle proprie auto (anche una lasciata
         // parcheggiata: diventa quella che si guida)
         float best = float.MaxValue, bestSide = 1f;
@@ -1858,6 +1893,43 @@ public sealed partial class Game : IDisposable
         _camera.Fix(eye, look);
     }
 
+    // ------------------------------------------------------------------ sedersi su sedie e panchine
+
+    private const float SeatReach = 0.85f;      // entro questa distanza (dal posto) E fa sedere
+    private (Vector3 Pos, float Yaw) _seatAt;   // dove si è seduti
+
+    /// <summary>Una propria auto ha la portiera più vicina di <paramref name="seatDist"/> (allora E fa salire, non sedere)?</summary>
+    private bool NearerDoor(float seatDist)
+    {
+        var p = new Vector2(_kid.Position.X, _kid.Position.Z);
+        foreach (var car in _parked.Prepend(_player))
+            foreach (float side in new[] { 1f, -1f })
+            {
+                var d = car.DoorPoint(side);
+                float dist = Vector2.Distance(p, new Vector2(d.X, d.Z));
+                if (dist < 1.3f && dist < seatDist) return true;
+            }
+        return false;
+    }
+
+    /// <summary>Ci si alza: in piedi davanti alla seduta (o accanto, se davanti è occupato).</summary>
+    private void StandFromSeat()
+    {
+        var (pos, yaw) = _seatAt;
+        Vector3 fwd = new(MathF.Sin(yaw), 0f, MathF.Cos(yaw)), side = new(fwd.Z, 0f, -fwd.X);
+        foreach (var off in new[] { fwd * 0.45f, fwd * 0.65f, side * 0.5f, -side * 0.5f, -fwd * 0.5f })
+        {
+            var p = pos + off;
+            if (!_world.IsWalkable(p, Villager.Radius) || BlockedByOwnCars(p, Villager.Radius)) continue;
+            p.Y = _world.GroundHeight(p);
+            _kid.StandUp(p);
+            _footYaw = yaw;
+            return;
+        }
+        var fallback = pos + fwd * 0.45f;
+        _kid.StandUp(fallback with { Y = _world.GroundHeight(fallback) });
+    }
+
     /// <summary>In cabina, abbastanza vicini al sedile del macchinista per sedersi ai comandi?</summary>
     private bool NearDriverSeat() =>
         _onTrain && _seat < 0 && !_driving && _trains?.InLoco == true && Vector2.Distance(_cabin, Trains.DriverSeat) < 0.5f;
@@ -2056,6 +2128,8 @@ public sealed partial class Game : IDisposable
     {
         var at = new Vector2(_kid.Position.X, _kid.Position.Z);
         if (_trains != null && _trains.CanBoard(at, out _)) return "  (E per salire sul treno)";
+        if (_kid.Seated) return "  (seduti: E o un passo per alzarsi)";
+        if (_world.NearestSeat(_kid.Position, SeatReach) != null) return "  (E per sederti)";
         if (_traffic != null && _traffic.CanSteal(at, StealSpeed)) return "  (E per rubare l'auto)";
         return "";
     }

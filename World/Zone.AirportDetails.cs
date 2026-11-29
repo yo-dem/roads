@@ -89,7 +89,7 @@ public sealed partial class Zone
     private void Container(MeshBuilder mb, Vector2 at, float turn, Vector3 color, float y = 0f)
     {
         const float L = 6f, W = 2.4f, H = 2.6f;
-        if (y < 0.1f) AirBox(at, new Vector2(L * 0.5f, W * 0.5f), turn);
+        if (y < 0.1f) AirBox(at, new Vector2(L * 0.5f, W * 0.5f), turn, H * 2f);
         if (!Mine(at)) return;
         mb.Transform = Matrix4x4.CreateRotationY(-turn) * Matrix4x4.CreateTranslation(at.X, 0.03f + y, at.Y) * _apFrame;
         mb.AddBox(new Vector3(0, H * 0.5f, 0), new Vector3(L, H, W), color);
@@ -226,9 +226,9 @@ public sealed partial class Zone
         AirBox(c + new Vector2(0f, -h.Y + T * 0.5f), new Vector2(h.X, T * 0.5f), 0f, H);
         foreach (float sx in new[] { -1f, 1f })
         {
-            AirBox(c + new Vector2(sx * (h.X - T * 0.5f), 0f), new Vector2(T * 0.5f, h.Y), 0f);
+            AirBox(c + new Vector2(sx * (h.X - T * 0.5f), 0f), new Vector2(T * 0.5f, h.Y), 0f, H);
             float pw = (W - Door) * 0.5f;
-            AirBox(c + new Vector2(sx * (h.X - pw * 0.5f), h.Y - T * 0.5f), new Vector2(pw * 0.5f, T * 0.5f), 0f);
+            AirBox(c + new Vector2(sx * (h.X - pw * 0.5f), h.Y - T * 0.5f), new Vector2(pw * 0.5f, T * 0.5f), 0f, H);
         }
         // Fuori, ai lati dell'apertura: gomme accatastate e fusti (anche se il centro è in un altro pezzo)
         TyreStack(mb, c + new Vector2(h.X + 1f, h.Y + 0.5f), 5);
@@ -366,7 +366,7 @@ public sealed partial class Zone
     /// <summary>L'autocisterna del carburante parcheggiata: cabina, cisterna ellittica, sei ruote.</summary>
     private void FuelTruck(MeshBuilder mb, Vector2 c, float turn)
     {
-        AirBox(c, new Vector2(3.2f, 1.1f), turn);
+        AirBox(c, new Vector2(3.2f, 1.1f), turn, 2.2f);
         if (!Mine(c)) return;
         mb.Transform = Matrix4x4.CreateRotationY(-turn) * Matrix4x4.CreateTranslation(c.X, 0.03f, c.Y) * _apFrame;
         mb.BeginObject();
@@ -596,12 +596,7 @@ public sealed partial class Zone
         // Panchine sotto la pensilina
         foreach (float sx in new[] { -3.6f, 3.6f })
         {
-            var b = tc + new Vector2(sx, -th.Y - 3.4f);
-            if (!Mine(b)) continue;
-            mb.Transform = Matrix4x4.CreateTranslation(b.X, 0.03f, b.Y) * _apFrame;
-            mb.AddBox(new Vector3(0, 0.4f, 0), new Vector3(1.6f, 0.06f, 0.45f), DoorWood);
-            mb.AddBox(new Vector3(0, 0.65f, -0.2f), new Vector3(1.6f, 0.4f, 0.05f), DoorWood);
-            foreach (float x in new[] { -0.7f, 0.7f }) mb.AddBox(new Vector3(x, 0.2f, 0), new Vector3(0.06f, 0.4f, 0.4f), Dark);
+            Bench(mb, tc + new Vector2(sx, -th.Y - 3.4f), MathF.PI); // (si guarda il parcheggio)
         }
         // Tre bandiere su pennoni, tra il terminal e la torre
         var flags = new[] { new Vector3(0.20f, 0.55f, 0.25f), MarkWhite, new Vector3(0.80f, 0.15f, 0.15f) };

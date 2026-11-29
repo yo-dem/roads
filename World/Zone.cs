@@ -50,6 +50,14 @@ public sealed partial class Zone : IDisposable
     public List<Vector3> Campfires { get; } = new(); // coordinate locali
     /// <summary>Lampade dei lampioni (coordinate del mondo): di notte fanno luce sulla strada.</summary>
     public List<Vector3> LampLights { get; } = new();
+    /// <summary>
+    /// I posti a sedere del pezzo (mondo): dove sta il sedere (sulla seduta) e dove guarda chi si siede (yaw). Tutto ciò
+    /// che ha la forma di una sedia o di una panchina ne registra uno per posto: ci si siede con E.
+    /// </summary>
+    public List<(Vector3 Pos, float Yaw)> Seats { get; } = new();
+
+    /// <summary>Altezza della seduta, a misura del personaggio (circa 45 cm veri).</summary>
+    public const float SeatHeight = 0.21f;
     /// <summary>Teste dei semafori del pezzo: le lenti accese le disegna il gioco, fotogramma per fotogramma.</summary>
     public List<TrafficHead> TrafficHeads { get; } = new();
 

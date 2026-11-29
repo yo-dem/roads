@@ -275,8 +275,13 @@ public sealed partial class Zone
                 foreach (float z in new[] { -2.6f, 2.6f })
                     mb.AddPrism(new Vector3(back * 0.45f, 0, z), 0.05f, 0.05f, 2.0f, 6, Pole);
                 mb.AddBox(new Vector3(back * 0.15f, 2.05f, 0), new Vector3(1.6f, 0.1f, 6.2f), new Vector3(0.30f, 0.42f, 0.36f));
-                mb.AddBox(new Vector3(back * 0.45f, 0.35f, 0), new Vector3(0.45f, 0.08f, 2.2f), DoorWood);        // panchina
-                mb.AddBox(new Vector3(back * 0.65f, 0.6f, 0), new Vector3(0.06f, 0.4f, 2.2f), DoorWood);
+                {
+                    // La panchina, rivolta verso i binari (ci si siede ad aspettare il treno)
+                    var keep = mb.Transform;
+                    mb.Transform = Matrix4x4.CreateRotationY(-back * MathF.PI / 2f) * Matrix4x4.CreateTranslation(back * 0.55f, 0f, 0f) * keep;
+                    BenchModel(mb, Vector3.Zero, 2.0f);
+                    mb.Transform = keep;
+                }
                 // Cartello della stazione: fondo blu con una riga bianca, su due paletti
                 foreach (float z in new[] { 4.4f, 5.6f })
                     mb.AddPrism(new Vector3(back * 0.6f, 0, z), 0.03f, 0.03f, 1.5f, 6, Pole);

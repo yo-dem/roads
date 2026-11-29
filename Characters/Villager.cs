@@ -86,7 +86,7 @@ public sealed class Villager : IDisposable
     private GlbModel.Pose _pose = null!, _layer = null!;
     private int _rootNode = -1;
     private float _scale = 1f;
-    private GlbModel.Clip? _idle, _walk, _sprint, _jump;
+    private GlbModel.Clip? _idle, _walk, _sprint, _jump, _sit;
     public string Character { get; private set; } = "";
 
     // Tempo di ciascuna animazione e pesi delle andature (per mescolarle senza scatti)
@@ -116,6 +116,7 @@ public sealed class Villager : IDisposable
         _walk = model.Find("walk", "Walking_A", "Walking_B");
         _sprint = model.Find("sprint", "Running_A", "Running_B");
         _jump = model.Find("jump", "Jump_Full_Short", "Jump_Idle");
+        _sit = model.Find("sit", "Sit_Chair_Idle", "Sit_Chair_Pose");
         Character = name;
     }
 
@@ -202,6 +203,38 @@ public sealed class Villager : IDisposable
         _sprintWeight = Noise.Lerp(_sprintWeight, 0f, Noise.Damp(8f, dt));
         _walkTime += dt * MathF.Min(MathF.Max(_move, 0.5f) * 0.95f, 2.1f);
     }
+
+    /// <summary>Seduto su una sedia o una panchina del mondo (con la sua animazione).</summary>
+    public bool Seated { get; private set; }
+
+    /// <summary>
+    /// Si siede: il sedere sulla seduta <paramref name="seat"/> (mondo), rivolto a <paramref name="yaw"/>. Fermo: niente
+    /// fisica né collisioni finché non si alza.
+    /// </summary>
+    public void Sit(Vector3 seat, float yaw)
+    {
+        Seated = true;
+        Hidden = false;
+        Position = seat - new Vector3(0f, SitDrop * SizeScale, 0f);
+        Yaw = yaw;
+        _velocity = Vector3.Zero;
+        _walkWeight = _sprintWeight = 0f;
+        _air = _vy = 0f;
+    }
+
+    /// <summary>Si alza e si mette in piedi in <paramref name="standAt"/> (davanti alla seduta).</summary>
+    public void StandUp(Vector3 standAt)
+    {
+        Seated = false;
+        Position = standAt;
+        _groundY = standAt.Y;
+    }
+
+    /// <summary>Da seduti, quanto sta il sedere sopra i piedi del modello in piedi (le animazioni "sit" lo abbassano).</summary>
+    private const float SitDrop = 0f;
+
+    /// <summary>Seduti, a ogni fotogramma: il tempo dell'animazione scorre (respira, si muove appena).</summary>
+    public void SitTick(float dt) => _time += dt;
 
     /// <summary>Non si disegna (seduto in treno: la visuale è dai suoi occhi).</summary>
     public void Hide() => Hidden = true;
@@ -385,7 +418,8 @@ public sealed class Villager : IDisposable
     {
         if (Hidden) return;
 
-        _model.Sample(_idle, _time, _pose);
+        _model.Sample(Seated && _sit != null ? _sit : _idle, Seated && _sit != null ? _time % _sit.Duration : _time, _pose);
+        if (Seated) { _model.Collect(items, _pose, RootMatrix); return; } // seduto: solo la posa seduta
         if (_walkWeight > 0.01f)
         {
             var walk = _walk;

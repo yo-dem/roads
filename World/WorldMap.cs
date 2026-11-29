@@ -235,6 +235,23 @@ public sealed class WorldMap : IDisposable
     public float GroundHeight(Vector3 p) => ZoneAt(p)?.GroundHeight(p) ?? 0f;
 
     /// <summary>Il terreno o, se c'è, la cima della roccia o del cespuglio in quel punto (per la camera bassa a piedi).</summary>
+    /// <summary>Il posto a sedere libero più vicino a <paramref name="p"/> entro <paramref name="reach"/> (null se nessuno).</summary>
+    public (Vector3 Pos, float Yaw)? NearestSeat(Vector3 p, float reach)
+    {
+        (Vector3, float)? best = null;
+        float bestD = reach;
+        foreach (var zone in _zones.Values)
+        {
+            if (CellDistance(zone.X, zone.Z, p) > reach + 2f) continue;
+            foreach (var s in zone.Seats)
+            {
+                float d = Vector2.Distance(new Vector2(s.Pos.X, s.Pos.Z), new Vector2(p.X, p.Z));
+                if (d < bestD && MathF.Abs(s.Pos.Y - p.Y) < 1.2f) { bestD = d; best = s; }
+            }
+        }
+        return best;
+    }
+
     public float? ObstacleTop(Vector3 p) => ZoneAt(p)?.ObstacleTop(p);
 
     public float GroundOrObstacle(Vector3 p)

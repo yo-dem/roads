@@ -82,7 +82,7 @@ public sealed partial class Zone
                 Flat(mb, new Vector2(p.At.X, (p.At.Y + Airport.TaxiZ) * 0.5f), MathF.PI / 2f, Airport.TaxiZ - p.At.Y, 0.16f, TaxiL + PaintL, MarkYellow);
 
         // --- Costruzioni
-        foreach (var (c, h) in Airport.Hangars) Hangar(mb, glow, c, h);
+        for (int i = 0; i < Airport.Hangars.Length; i++) Hangar(mb, glow, Airport.Hangars[i].Center, Airport.Hangars[i].Half, i);
         AirTerminal(mb, glow);
         FireStation(mb, glow, new Vector2(58f, -48f));
         AirTower(mb, glow);
@@ -158,45 +158,114 @@ public sealed partial class Zone
 
     // ------------------------------------------------------------------ costruzioni
 
-    /// <summary>Hangar ad arco di lamiera: aperto sul piazzale (+Z), con le porte scorrevoli accostate ai lati.</summary>
-    private void Hangar(MeshBuilder mb, MeshBuilder glow, Vector2 c, Vector2 h)
+    private static readonly Vector3[] HangarAccents =
+    [
+        new(0.66f, 0.20f, 0.16f), new(0.16f, 0.36f, 0.58f), new(0.18f, 0.44f, 0.32f), new(0.78f, 0.52f, 0.12f),
+    ];
+    private static readonly Vector3 HangarCream = new(0.90f, 0.88f, 0.82f);
+    private static readonly Vector3 Galvanized = new(0.74f, 0.77f, 0.80f);
+
+    /// <summary>
+    /// Hangar ad arco: muri in lamiera grecata a due colori (zoccolo del colore dell'hangar, sopra crema, con le
+    /// costole), tetto zincato con le centine e i lucernari, la lunetta del colore dell'hangar col numero bianco
+    /// grande, porte scorrevoli aperte a riquadri con gli oblò. Dentro: pavimento in resina con la cornice gialla e la
+    /// linea di guida, lampade appese, finestre alte (di notte accese), attrezzatura (HangarInterior).
+    /// </summary>
+    private void Hangar(MeshBuilder mb, MeshBuilder glow, Vector2 c, Vector2 h, int index)
     {
         const float T = 0.25f, H = Airport.HangarHeight;
-        // Ostacoli: i muri (fondo e fianchi) e le porte accostate; dentro si entra
+        var accent = HangarAccents[index % HangarAccents.Length];
+        // Ostacoli: i muri (fondo e fianchi); dentro si entra. Alti quanto il tetto: la camera non li attraversa
         AirBox(c + new Vector2(0f, -h.Y + T * 0.5f), new Vector2(h.X, T * 0.5f), 0f, H);
         foreach (float sx in new[] { -1f, 1f })
-            AirBox(c + new Vector2(sx * (h.X - T * 0.5f), 0f), new Vector2(T * 0.5f, h.Y), 0f);
+            AirBox(c + new Vector2(sx * (h.X - T * 0.5f), 0f), new Vector2(T * 0.5f, h.Y), 0f, H);
+        // Pavimento in resina, cornice gialla e linea di guida verso l'apertura
+        Flat(mb, c, 0f, h.X * 2f - 0.5f, h.Y * 2f - 0.5f, ApronL + PaintL * 0.5f, new Vector3(0.50f, 0.56f, 0.53f), 0.05f);
+        foreach (float s in new[] { -1f, 1f })
+        {
+            Flat(mb, c + new Vector2(s * (h.X - 0.9f), 0f), MathF.PI / 2f, h.Y * 2f - 1.4f, 0.14f, ApronL + PaintL, MarkYellow);
+            Flat(mb, c + new Vector2(0f, s * (h.Y - 0.9f)), 0f, h.X * 2f - 1.8f, 0.14f, ApronL + PaintL, MarkYellow);
+        }
+        Flat(mb, c + new Vector2(0f, 2f), MathF.PI / 2f, h.Y * 2f - 4f, 0.16f, ApronL + PaintL, MarkWhite);
         if (!Mine(c)) return;
-        mb.Transform = Matrix4x4.CreateTranslation(c.X, 0f, c.Y) * _apFrame;
-        glow.Transform = mb.Transform;
+        mb.Transform = glow.Transform = Matrix4x4.CreateTranslation(c.X, 0f, c.Y) * _apFrame;
         mb.BeginObject();
         glow.BeginObject();
-        mb.AddBox(new Vector3(0, 0.03f, 0), new Vector3(h.X * 2f, 0.04f, h.Y * 2f), ApronConcrete * 0.92f); // pavimento
-        float wall = H * 0.55f;
-        mb.AddBox(new Vector3(0, wall * 0.5f, -h.Y + T * 0.5f), new Vector3(h.X * 2f, wall, T), HangarMetal);
+        float wall = H * 0.55f, band = 1.2f;
+
+        // Muri: zoccolo colorato, sopra crema; costole verticali all'esterno (fianchi e fondo)
+        void WallPanel(Vector3 center, Vector3 size)
+        {
+            mb.AddBox(center with { Y = band * 0.5f }, size with { Y = band }, accent);
+            mb.AddBox(center with { Y = band + (wall - band) * 0.5f }, size with { Y = wall - band }, HangarCream);
+            mb.AddBox(center with { Y = wall - 0.06f }, (size with { Y = 0.12f }) + new Vector3(0.04f, 0f, 0.04f), accent * 0.85f); // gronda
+        }
+        WallPanel(new Vector3(0, 0, -h.Y + T * 0.5f), new Vector3(h.X * 2f, 0, T));
         foreach (float sx in new[] { -1f, 1f })
-            mb.AddBox(new Vector3(sx * (h.X - T * 0.5f), wall * 0.5f, 0), new Vector3(T, wall, h.Y * 2f), HangarMetal * 0.95f);
-        // Tetto ad arco: spicchi da un fianco all'altro, a tutta lunghezza
-        const int Seg = 8;
+            WallPanel(new Vector3(sx * (h.X - T * 0.5f), 0, 0), new Vector3(T, 0, h.Y * 2f));
+        for (float z = -h.Y + 0.6f; z < h.Y - 0.3f; z += 0.6f)
+            foreach (float sx in new[] { -1f, 1f })
+                mb.AddBox(new Vector3(sx * (h.X + 0.02f), wall * 0.5f, z), new Vector3(0.04f, wall - 0.3f, 0.1f), HangarCream * 0.9f);
+        for (float x = -h.X + 0.6f; x < h.X - 0.3f; x += 0.6f)
+            mb.AddBox(new Vector3(x, wall * 0.5f, -h.Y - 0.02f), new Vector3(0.1f, wall - 0.3f, 0.04f), HangarCream * 0.9f);
+        // Finestre alte sui fianchi: accese di notte
+        for (float z = -h.Y + 1.5f; z < h.Y - 1f; z += 2.2f)
+            foreach (float sx in new[] { -1f, 1f })
+            {
+                glow.AddBox(new Vector3(sx * (h.X - T * 0.5f), wall - 0.6f, z), new Vector3(T + 0.1f, 0.5f, 1.3f), new Vector3(0.70f, 0.80f, 0.88f));
+                mb.AddBox(new Vector3(sx * (h.X - T * 0.5f), wall - 0.6f, z), new Vector3(T + 0.14f, 0.06f, 1.4f), Dark);
+            }
+
+        // Tetto ad arco: spicchi zincati, due lucernari, centine scure
+        const int Seg = 10;
+        Vector3 P(float a, float z, float lift = 0f) => new((h.X + lift) * MathF.Cos(a), wall + (H - wall + lift) * MathF.Sin(a), z);
         for (int k = 0; k < Seg; k++)
         {
             float a0 = MathF.PI * k / Seg, a1 = MathF.PI * (k + 1) / Seg;
-            Vector3 P(float a, float z) => new(h.X * MathF.Cos(a), wall + (H - wall) * MathF.Sin(a), z);
-            var col = HangarMetal * (0.85f + 0.12f * MathF.Sin(a0 + 0.3f));
-            mb.AddQuad(P(a0, h.Y), P(a1, h.Y), P(a1, -h.Y), P(a0, -h.Y), col);
-            // Le due facce ad arco: il fondo chiuso, il davanti aperto sotto (solo la lunetta sopra la porta)
-            foreach (float z in new[] { -h.Y, h.Y })
+            bool skylight = k == 3 || k == 6;
+            var col = Galvanized * (0.86f + 0.12f * MathF.Sin(a0 + 0.3f));
+            if (skylight) glow.AddQuad(P(a0, h.Y), P(a1, h.Y), P(a1, -h.Y), P(a0, -h.Y), new Vector3(0.78f, 0.86f, 0.92f));
+            else mb.AddQuad(P(a0, h.Y), P(a1, h.Y), P(a1, -h.Y), P(a0, -h.Y), col);
+            for (float z = -h.Y; z <= h.Y + 0.01f; z += h.Y * 2f / 8f)
             {
-                Vector3 m = new(0f, wall, z);
-                mb.AddTriangle(m, P(a0, z), P(a1, z), HangarMetal * 0.9f);
-                // (una faccia sola: le facce si vedono da entrambi i lati, due sovrapposte sfarfallano)
+                Vector3 r0 = P(a0, z, 0.06f), r1 = P(a1, z, 0.06f);
+                Vector3 mid = (r0 + r1) * 0.5f, d = r1 - r0;
+                var keep = mb.Transform;
+                mb.Transform = Matrix4x4.CreateRotationZ(MathF.Atan2(d.Y, d.X)) * Matrix4x4.CreateTranslation(mid) * keep;
+                mb.AddBox(Vector3.Zero, new Vector3(d.Length() + 0.02f, 0.08f, 0.12f), Galvanized * 0.62f);
+                mb.Transform = keep;
             }
+            // Le facce ad arco: il fondo crema, la lunetta davanti del colore dell'hangar
+            Vector3 mBack = new(0f, wall, -h.Y), mFront = new(0f, wall, h.Y);
+            mb.AddTriangle(mBack, P(a0, -h.Y), P(a1, -h.Y), HangarCream * 0.95f);
+            mb.AddTriangle(mFront, P(a0, h.Y), P(a1, h.Y), accent);
         }
-        // Porte scorrevoli aperte, accostate ai fianchi, e la fascia col numero sopra l'apertura
+        // Il numero dell'hangar, grande e bianco, sulla lunetta; la fascia gialla e nera sopra l'apertura
+        string num = (index + 1).ToString();
+        float tw = HudGeometry.TextWidth(num, 1.5f);
+        Text3D(mb, num, new Vector3(-tw * 0.5f, H - 0.55f, h.Y + 0.03f), 1.5f, MarkWhite);
+        for (int k = 0; k < 12; k++)
+            mb.AddBox(new Vector3(-h.X + (k + 0.5f) * h.X * 2f / 12f, wall + 0.12f, h.Y + 0.06f), new Vector3(h.X * 2f / 12f, 0.22f, 0.08f),
+                      k % 2 == 0 ? MarkYellow : Dark);
+        // Porte scorrevoli aperte, accostate ai fianchi: a riquadri, con gli oblò
         foreach (float sx in new[] { -1f, 1f })
-            mb.AddBox(new Vector3(sx * (h.X - 1.1f), wall * 0.5f, h.Y + 0.15f), new Vector3(2f, wall, 0.12f), HangarDoor);
-        mb.AddBox(new Vector3(0, wall + 0.05f, h.Y + 0.07f), new Vector3(h.X * 2f, 0.3f, 0.1f), MarkYellow); // (staccata dalla lunetta)
-        glow.AddBox(new Vector3(0, H - 0.3f, 0), new Vector3(2.2f, 0.05f, 0.4f), new Vector3(0.95f, 0.97f, 1f)); // luce
+        {
+            float dx = sx * (h.X - 1.15f), dz = h.Y + 0.18f;
+            mb.AddBox(new Vector3(dx, wall * 0.5f, dz), new Vector3(2.1f, wall, 0.1f), accent * 0.9f);
+            for (float y = 0.6f; y < wall; y += 0.75f)
+                mb.AddBox(new Vector3(dx, y, dz + 0.06f), new Vector3(2.1f, 0.05f, 0.03f), accent * 0.7f);
+            mb.AddBox(new Vector3(dx, wall * 0.5f, dz + 0.06f), new Vector3(0.05f, wall, 0.03f), accent * 0.7f);
+            foreach (float ox in new[] { -0.5f, 0.5f })
+                mb.AddBox(new Vector3(dx + ox, wall * 0.72f, dz + 0.075f), new Vector3(0.35f, 0.3f, 0.02f), Glass);
+            mb.AddBox(new Vector3(dx, 0.04f, dz), new Vector3(2.2f, 0.06f, 0.2f), Dark); // binario
+        }
+        // Lampade appese: cavo, piatto smaltato, luce
+        foreach (float z in new[] { -h.Y * 0.5f, 0f, h.Y * 0.5f })
+        {
+            mb.AddBox(new Vector3(0, H - 0.6f, z), new Vector3(0.03f, 1.2f, 0.03f), Dark);
+            mb.AddPrism(new Vector3(0, H - 1.45f, z), 0.45f, 0.08f, 0.25f, 12, new Vector3(0.20f, 0.30f, 0.26f));
+            glow.AddPrism(new Vector3(0, H - 1.5f, z), 0.25f, 0.25f, 0.05f, 10, new Vector3(1f, 0.96f, 0.85f));
+        }
         HangarInterior(mb, h, (int)(c.X * 10f));
         mb.EndObject(building: true);
         glow.EndObject(new Vector3(-h.X, 0f, -h.Y), new Vector3(h.X, H, h.Y), building: true);
@@ -264,7 +333,7 @@ public sealed partial class Zone
                 float t1 = MathF.Min(t + 4f, len);
                 Vector2 p = a + u * ((t + t1) * 0.5f);
                 if (s == 0 && MathF.Abs(p.X - Airport.GateX) < Airport.GateHalf + 1f) continue; // il cancello
-                AirBox(p, new Vector2((t1 - t) * 0.5f, 0.06f), ang);
+                AirBox(p, new Vector2((t1 - t) * 0.5f, 0.06f), ang, 1.7f);
                 if (!Mine(p)) continue;
                 mb.Transform = Matrix4x4.CreateRotationY(-ang) * Matrix4x4.CreateTranslation(p.X, 0f, p.Y) * _apFrame;
                 mb.AddBox(new Vector3(0, H * 0.5f + 0.1f, 0), new Vector3(t1 - t, H - 0.2f, 0.03f), FenceWire);
@@ -326,7 +395,7 @@ public sealed partial class Zone
         Vector2 fwd = new(MathF.Cos(spot.Angle), MathF.Sin(spot.Angle));
         float len = spot.Twin ? 5.6f : 4f;
         // Ostacolo: la fusoliera (le ali sono sopra la testa di chi passa, o basse ma sottili: conta il corpo)
-        AirBox(spot.At - fwd * 0.4f, new Vector2(len * 0.5f, spot.Twin ? 0.55f : 0.45f), spot.Angle);
+        AirBox(spot.At - fwd * 0.4f, new Vector2(len * 0.5f, spot.Twin ? 0.55f : 0.45f), spot.Angle, spot.Twin ? 2.4f : 2f);
         if (spot.Twin)
             foreach (float sx in new[] { -1.7f, 1.7f })
                 AirBox(spot.At + new Vector2(-fwd.Y, fwd.X) * sx + fwd * 0.6f, new Vector2(0.9f, 0.3f), spot.Angle);

@@ -16,7 +16,7 @@ public sealed partial class Zone
     /// <summary>Un albero più grande e vario: latifoglia tonda o conifera, del bioma che c'è lì attorno.</summary>
     private void AirTree(MeshBuilder mb, Vector2 at, Random rng)
     {
-        AirBox(at, new Vector2(0.3f, 0.3f), 0f);
+        AirBox(at, new Vector2(0.3f, 0.3f), 0f, 3.5f);
         if (!Mine(at)) return;
         mb.Transform = Matrix4x4.CreateTranslation(at.X, 0f, at.Y) * _apFrame;
         mb.BeginObject();
@@ -54,12 +54,10 @@ public sealed partial class Zone
 
     private void Bench(MeshBuilder mb, Vector2 at, float turn)
     {
-        AirBox(at, new Vector2(0.8f, 0.25f), turn);
+        AirBox(at, new Vector2(0.65f, 0.14f), turn);
         if (!Mine(at)) return;
         mb.Transform = Matrix4x4.CreateRotationY(-turn) * Matrix4x4.CreateTranslation(at.X, 0f, at.Y) * _apFrame;
-        mb.AddBox(new Vector3(0, 0.42f, 0), new Vector3(1.6f, 0.06f, 0.45f), DoorWood);
-        mb.AddBox(new Vector3(0, 0.68f, -0.2f), new Vector3(1.6f, 0.4f, 0.05f), DoorWood);
-        foreach (float x in new[] { -0.7f, 0.7f }) mb.AddBox(new Vector3(x, 0.21f, 0), new Vector3(0.06f, 0.42f, 0.42f), Dark);
+        BenchModel(mb, Vector3.Zero, 1.2f);
         mb.Transform = _apFrame;
     }
 
@@ -152,13 +150,11 @@ public sealed partial class Zone
         Bench(mb, gc + new Vector2(1.4f, 3.4f), MathF.PI / 2f);
         Bin(mb, gc + new Vector2(-1.4f, -3f));
         var picnic = gc + new Vector2(-6f, -5f);
-        AirBox(picnic, new Vector2(1.2f, 1.1f), 0f);
+        AirBox(picnic, new Vector2(0.55f, 0.48f), 0f);
         if (Mine(picnic))
         {
             mb.Transform = Matrix4x4.CreateTranslation(picnic.X, 0f, picnic.Y) * _apFrame;
-            mb.AddBox(new Vector3(0, 0.75f, 0), new Vector3(2f, 0.08f, 0.9f), DoorWood);
-            foreach (float sz in new[] { -0.8f, 0.8f }) mb.AddBox(new Vector3(0, 0.45f, sz), new Vector3(2f, 0.06f, 0.35f), DoorWood);
-            foreach (float sx in new[] { -0.8f, 0.8f }) mb.AddBox(new Vector3(sx, 0.38f, 0), new Vector3(0.08f, 0.76f, 2f), DoorWood * 0.8f);
+            PicnicTable(mb, Vector3.Zero);
         }
         foreach (var t in new[] { new Vector2(-26f, -60f), new Vector2(-26f, -50f), new Vector2(-10f, -61f), new Vector2(-10.5f, -49.5f),
                                   new Vector2(-21f, -61.5f), new Vector2(-15f, -48.5f) })
