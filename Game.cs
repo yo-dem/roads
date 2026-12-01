@@ -126,7 +126,7 @@ public sealed partial class Game : IDisposable
 
     // Chi si sta comandando in questo momento: l'auto o il personaggino a piedi
     private Vector3 ActivePos => _pilotedAircraft?.Position ?? (_onBaggage && _baggage != null ? _baggage.Position : _onFoot ? _kid.Position : _player.Position);
-    private float ActiveYaw => _onBaggage && _baggage != null ? _baggage.Yaw : _onFoot ? _kid.Yaw : _player.Yaw;
+    private float ActiveYaw => _pilotedAircraft?.Yaw ?? (_onBaggage && _baggage != null ? _baggage.Yaw : _onFoot ? _kid.Yaw : _player.Yaw);
     private Vector3 ActiveVelocity => _pilotedAircraft?.Velocity ?? (_onBaggage && _baggage != null ? _baggage.Velocity : _onFoot ? _kid.Velocity : _player.Velocity);
     private Particles _particles = null!;
     private Trains? _trains;

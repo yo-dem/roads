@@ -142,7 +142,8 @@ public sealed partial class Game
             _hud.Letter(letter, at, 12f * k, 2.2f * k, letter == 'N' ? NorthRed : White);
         }
 
-        // Punto scelto sulla mappa
+        // Punto scelto sulla mappa: un puntino rosa sempre sul bordo, nella sua direzione (con una freccetta verso
+        // l'esterno); se è abbastanza vicino da stare nella minimappa, anche la puntina al suo posto
         if (_waypoint is { } w)
         {
             Vector3 me = ActivePos;
@@ -150,19 +151,28 @@ public sealed partial class Game
             float dist = to.Length();
             if (dist > 1e-3f)
             {
-                Vector2 d = Vector2.Normalize(ToMap(to / dist));
-                float rad = MathF.Min(dist * r / MiniRange, r - 12f * k);
-                Vector2 at = c + d * rad, side = new(-d.Y, d.X);
-                float pulse = 1f + 0.12f * MathF.Sin(_time * 5f);
-                // Freccia che punta verso il punto (fuori dalla bussola quando è lontano)
-                Vector2 tip = at + d * 7f * k * pulse, back = at - d * 5f * k;
-                _hud.Triangle(tip + d * 1.5f * k, back + side * 7f * k, back - side * 7f * k, Ink);
-                _hud.Triangle(tip, back + side * 5.5f * k * pulse, back - side * 5.5f * k * pulse, PinColor);
+                Vector2 d = Vector2.Normalize(ToMap(to / dist)), side = new(-d.Y, d.X);
+                float pulse = 1f + 0.15f * MathF.Sin(_time * 5f);
+                if (dist < MiniRange * 0.92f)
+                {
+                    Vector2 at = c + d * dist * r / MiniRange;
+                    _hud.Triangle(at, at + new Vector2(-4f, -9f) * k, at + new Vector2(4f, -9f) * k, Ink);
+                    _hud.Disc(at + new Vector2(0, -11.5f) * k, 6f * k, 16, Ink);
+                    _hud.Disc(at + new Vector2(0, -11.5f) * k, 4.4f * k, 16, PinColor);
+                }
+                Vector2 dot = c + d * r;
+                Vector2 tip = c + d * (r + 13f * k), back = c + d * (r + 6f * k);
+                _hud.Triangle(tip + d * 1.5f * k, back + side * 6.5f * k, back - side * 6.5f * k, Ink);
+                _hud.Triangle(tip, back + side * 5f * k, back - side * 5f * k, PinColor);
+                _hud.Disc(dot, 9f * k * pulse, 20, Ink);
+                _hud.Disc(dot, 7f * k * pulse, 20, PinColor);
+                _hud.Disc(dot, 2.6f * k, 10, White);
             }
         }
 
-        // A piedi (o in treno): un pallino rosso dove si è lasciata l'auto, sul bordo nella sua direzione se è lontana
-        if (_onFoot)
+        // Fuori dall'auto (a piedi, in treno, in aereo, sul trenino dei bagagli): un pallino rosso dove la si è lasciata,
+        // sul bordo nella sua direzione se è lontana
+        if (!InCar)
         {
             Vector3 me = ActivePos;
             var to = new Vector3(_player.Position.X - me.X, 0f, _player.Position.Z - me.Z);
@@ -214,7 +224,7 @@ public sealed partial class Game
         }
 
         Vector2 h = ToMap(new Vector3(MathF.Sin(ActiveYaw), 0f, MathF.Cos(ActiveYaw)));
-        PlayerArrow(c, h, k * 0.9f);
+        PlayerArrow(c, h, k * 1.1f);
         _hud.Flush(framebuffer.X, framebuffer.Y);
     }
 
@@ -541,8 +551,8 @@ public sealed partial class Game
             }
         }
 
-        // L'auto parcheggiata, se si è a piedi
-        if (_onFoot)
+        // L'auto parcheggiata, se non la si sta guidando
+        if (!InCar)
         {
             Vector2 cs = ToScreen(new Vector2(_player.Position.X, _player.Position.Z));
             if (full || cs.Y < edge - 8f * k)
@@ -557,7 +567,12 @@ public sealed partial class Game
         Vector3 me = ActivePos;
         Vector2 meS = ToScreen(new Vector2(me.X, me.Z));
         if (full || meS.Y < edge - 10f * k)
-            PlayerArrow(meS, new Vector2(MathF.Sin(ActiveYaw), MathF.Cos(ActiveYaw)), k);
+        {
+            // Sulla mappa grande, piena di strade e simboli, un'onda che si allarga attorno: lo si trova subito
+            float wave = (_time * 0.8f) % 1f;
+            _hud.Ring(meS, (14f + 26f * wave) * k, (17f + 26f * wave) * k, 32, new Vector4(1f, 0.84f, 0.38f, 0.9f * (1f - wave)));
+            PlayerArrow(meS, new Vector2(MathF.Sin(ActiveYaw), MathF.Cos(ActiveYaw)), k * 1.5f);
+        }
 
         // Cornice, nord e il "rullo" sul bordo che si srotola
         foreach (var (a, b) in new[] { (new Vector2(min.X, edge), min), (min, new Vector2(max.X, min.Y)), (new Vector2(max.X, min.Y), new Vector2(max.X, edge)) })
@@ -725,6 +740,11 @@ public sealed partial class Game
         Box(-4.6f, 5f, 4.6f, 5.8f, White);      // binario
     }
 
+    /// <summary>
+    /// Il segnalino di chi si comanda (a piedi, in auto, in aereo, su qualsiasi mezzo): una freccia gialla che punta
+    /// nella direzione <paramref name="dir"/> (schermo), bordata di bianco e di scuro sopra un tondo scuro che pulsa
+    /// piano: si stacca da qualsiasi sfondo.
+    /// </summary>
     private void PlayerArrow(Vector2 c, Vector2 dir, float k)
     {
         Vector2 h = dir.LengthSquared() > 1e-6f ? Vector2.Normalize(dir) : new Vector2(0, -1);
@@ -736,8 +756,12 @@ public sealed partial class Game
             _hud.Triangle(tip, left, back, color);
             _hud.Triangle(tip, back, right, color);
         }
-        Arrow(1.3f, Ink);
-        Arrow(1f, new Vector4(1f, 0.84f, 0.38f, 1f));
+        float pulse = 1f + 0.1f * MathF.Sin(_time * 4f);
+        _hud.Disc(c, 15f * k * pulse, 28, Ink with { W = 0.45f });
+        _hud.Ring(c, 13.5f * k * pulse, 15.5f * k * pulse, 28, White with { W = 0.85f });
+        Arrow(1.45f, Ink);
+        Arrow(1.25f, White);
+        Arrow(1f, new Vector4(1f, 0.82f, 0.2f, 1f));
     }
 
     // ------------------------------------------------------------------ ritaglio (regioni convesse)
