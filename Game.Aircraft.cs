@@ -24,8 +24,9 @@ public sealed partial class Game
         {
             foreach (var a in _aircraft)
                 if (a != _pilotedAircraft && a.Blocks(p, r)) return true;
-            return false;
+            return _baggage?.Blocks(p, r) == true; // (anche il trenino dei bagagli, guidato o no: vedi Game.Baggage.cs)
         };
+        SpawnBaggageTrain();
         if (Airport.Current is not { } ap) return;
         foreach (var spot in ap.Planes)
         {
@@ -42,6 +43,9 @@ public sealed partial class Game
         _wreck?.Dispose();
         _wreck = null;
         _wreckPlane = null;
+        _baggage?.Dispose();
+        _baggage = null;
+        _onBaggage = false;
         foreach (var a in _aircraft) a.Dispose();
         _aircraft.Clear();
         _pilotedAircraft = null;

@@ -55,13 +55,7 @@ public sealed partial class Zone
         StorageYard(mb, rng);
         FuelDepot(mb, new Vector2(58f, -30f));
         PlaceModel(mb, glow, new Vector2(52f, -12f), 0f, new Vector2(2.2f, 0.62f), 1.6f, VehicleModels.FuelTanker);
-        // Il trattorino coi carrelli bagagli, in fila dietro (muso verso -X)
-        PlaceModel(mb, glow, new Vector2(10f, -27f), MathF.PI, new Vector2(0.6f, 0.36f), 1f, VehicleModels.BaggageTug);
-        for (int k = 0; k < 3; k++)
-        {
-            var cartRng = new Random(31 + k);
-            PlaceModel(mb, glow, new Vector2(11.25f + k * 1.15f, -27f), MathF.PI, new Vector2(0.48f, 0.32f), 0.7f, (m, g) => VehicleModels.BaggageCart(m, cartRng));
-        }
+        // (il trattorino coi carrelli bagagli si guida: è un veicolo a parte, vedi BaggageTrain e Airport.BaggageSpot)
         ApronDressing(mb, glow);
         ApronCones(mb);
         Floodlights(mb, glow);

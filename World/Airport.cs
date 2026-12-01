@@ -58,6 +58,9 @@ public sealed class Airport
         (new(36f, -48f), new(42f, -4f)),
     ];
 
+    /// <summary>Dove aspetta il trenino dei bagagli (locale) e verso dove guarda il trattorino (angolo da +X): sul piazzale.</summary>
+    public static readonly (Vector2 At, float Angle) BaggageSpot = (new Vector2(10f, -27f), MathF.PI);
+
     /// <summary>Gli aerei: dove (locale), verso dove guarda il muso (angolo da +X) e se è un bimotore.</summary>
     public readonly record struct PlaneSpot(Vector2 At, float Angle, bool Twin, int Seed);
     public readonly List<PlaneSpot> Planes = new();

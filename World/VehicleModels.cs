@@ -180,7 +180,9 @@ public static class VehicleModels
     // ------------------------------------------------------------------ trattorino e carrelli bagagli
 
     /// <summary>Trattorino dei bagagli: muso arrotondato, sedile, volante, tettuccio su quattro montanti, gancio.</summary>
-    public static void BaggageTug(MeshBuilder mb, MeshBuilder glow)
+    /// <param name="steerable">Senza le ruote davanti: le disegna a parte chi lo guida, girate con lo sterzo
+    /// (in (±<see cref="TugWheelX"/>, <see cref="TugWheelR"/>, <see cref="TugFrontZ"/>)).</param>
+    public static void BaggageTug(MeshBuilder mb, MeshBuilder glow, bool steerable = false)
     {
         var yellow = new Vector3(0.95f, 0.75f, 0.12f);
         RBox(mb, 0f, 0.28f, -0.5f, 0.55f, 0.34f, 0.14f, yellow, 0.05f, 4f);                     // scocca
@@ -195,14 +197,17 @@ public static class VehicleModels
         RBox(mb, 0f, 0.94f, -0.52f, 0.2f, 0.34f, 0.025f, yellow, 0.02f);                         // tettuccio
         glow.AddBox(new Vector3(0f, 0.98f, -0.15f), new Vector3(0.1f, 0.05f, 0.1f), Amber);
         foreach (float s in new[] { -1f, 1f }) glow.AddBox(new Vector3(s * 0.22f, 0.34f, 0.56f), new Vector3(0.08f, 0.05f, 0.03f), HeadLamp);
-        foreach (float z in new[] { 0.32f, -0.32f })
+        foreach (float z in new[] { TugFrontZ, -0.32f })
         {
-            Axle(mb, 0.66f, 0.14f, z, 0.16f);
+            Axle(mb, 0.66f, TugWheelR, z, 0.16f);
+            if (steerable && z > 0f) continue;
             foreach (float s in new[] { -1f, 1f })
-                Wheel(mb, new Vector3(s * 0.33f, 0.14f, z), 0.14f, 0.1f);
+                Wheel(mb, new Vector3(s * TugWheelX, TugWheelR, z), TugWheelR, TugWheelW);
         }
-        PlaneModel.Strut(mb, new Vector3(0f, 0.18f, -0.5f), new Vector3(0f, 0.18f, -0.68f), 0.03f, Dark);   // gancio
+        PlaneModel.Strut(mb, new Vector3(0f, 0.18f, -0.5f), new Vector3(0f, 0.16f, -0.76f), 0.03f, Dark);   // gancio
     }
+
+    public const float TugWheelX = 0.33f, TugWheelR = 0.14f, TugWheelW = 0.1f, TugFrontZ = 0.32f;
 
     /// <summary>Carrello bagagli: pianale, sponde a telaio, timone, quattro ruote e valigie (col manico) a caso.</summary>
     public static void BaggageCart(MeshBuilder mb, Random rng)
@@ -215,7 +220,9 @@ public static class VehicleModels
             PlaneModel.Strut(mb, new Vector3(s * 0.29f, 0.55f, -0.44f), new Vector3(s * 0.29f, 0.55f, 0.44f), 0.02f, Steel);
             PlaneModel.Strut(mb, new Vector3(s * 0.29f, 0.4f, -0.44f), new Vector3(s * 0.29f, 0.4f, 0.44f), 0.015f, Steel);
         }
-        PlaneModel.Strut(mb, new Vector3(0f, 0.18f, 0.45f), new Vector3(0f, 0.14f, 0.72f), 0.025f, Dark);
+        PlaneModel.Strut(mb, new Vector3(0f, 0.18f, 0.45f), new Vector3(0f, 0.14f, 0.85f), 0.025f, Dark);   // timone
+        PlaneModel.Strut(mb, new Vector3(0f, 0.17f, -0.44f), new Vector3(0f, 0.15f, -0.55f), 0.03f, Dark);  // gancio dietro
+        mb.AddPrism(new Vector3(0f, 0.12f, 0.85f), 0.03f, 0.03f, 0.06f, 8, Steel);                          // occhione del timone
         foreach (float z in new[] { -0.32f, 0.32f })
         {
             Axle(mb, 0.50f, 0.09f, z, 0.20f);

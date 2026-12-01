@@ -196,6 +196,9 @@ public static class Program
                 case "--aeroporto":
                     d.AtAirport = true;
                     break;
+                case "--trenino-bagagli":
+                    d.BaggageTest = true;
+                    break;
                 case "--volo-test":
                     d.AircraftTest = true;
                     break;

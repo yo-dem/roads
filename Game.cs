@@ -60,6 +60,7 @@ public sealed class DebugOptions
     public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
     public bool AirportOnFoot;      // parte a piedi nel punto scelto (test)
     public bool AircraftTest;      // parte accanto a un aereo sulla pista (test)
+    public bool BaggageTest;       // parte accanto al trenino dei bagagli (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
     public Vector3? LookAt;        // con --far, punto locale dell'aeroporto e altezza dal suolo (test)
     public bool AtSign;            // l'auto parte davanti al palo dei cartelli più vicino (test)
@@ -124,9 +125,9 @@ public sealed partial class Game : IDisposable
     private bool _onFoot;
 
     // Chi si sta comandando in questo momento: l'auto o il personaggino a piedi
-    private Vector3 ActivePos => _pilotedAircraft?.Position ?? (_onFoot ? _kid.Position : _player.Position);
-    private float ActiveYaw => _onFoot ? _kid.Yaw : _player.Yaw;
-    private Vector3 ActiveVelocity => _pilotedAircraft?.Velocity ?? (_onFoot ? _kid.Velocity : _player.Velocity);
+    private Vector3 ActivePos => _pilotedAircraft?.Position ?? (_onBaggage && _baggage != null ? _baggage.Position : _onFoot ? _kid.Position : _player.Position);
+    private float ActiveYaw => _onBaggage && _baggage != null ? _baggage.Yaw : _onFoot ? _kid.Yaw : _player.Yaw;
+    private Vector3 ActiveVelocity => _pilotedAircraft?.Velocity ?? (_onBaggage && _baggage != null ? _baggage.Velocity : _onFoot ? _kid.Velocity : _player.Velocity);
     private Particles _particles = null!;
     private Trains? _trains;
     private Traffic? _traffic;   // le auto guidate dal gioco
@@ -316,7 +317,7 @@ public sealed partial class Game : IDisposable
         // Le isole: 3 quella di sempre, 4 quella dei binari (linea attorno all'isola, sopraelevata in città)
         if (key is Key.Number3 or Key.Keypad3) _switchTo = MapFile("isola.txt");
         if (key is Key.Number4 or Key.Keypad4) _switchTo = MapFile("binari.txt");
-        if (key == Key.F && !_onFoot && _pilotedAircraft == null) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
+        if (key == Key.F && InCar) _player.Headlights = !_player.Headlights; // i fari si comandano solo da dentro l'auto
         else if (key == Key.F && _onTrain && _trains != null) _trains.Headlights = !_trains.Headlights; // in treno: i fari del treno
         if (key is Key.E or Key.Enter or Key.KeypadEnter) ToggleOnFoot(); // E (o Invio): sali o scendi dall'auto
         if (key == Key.Space && _onFoot) _jumpQueued = true; // a piedi lo spazio fa saltare (in auto è il freno a mano)
@@ -554,11 +555,16 @@ public sealed partial class Game : IDisposable
         if (_time > 0.5f)
             foreach (var (drive, until) in _debug.Drives)
                 if (_time < until) { (steerIn, throttleIn, planeThrottle) = (drive.X, drive.Y, drive.Y); break; }
-        if (_time < _debug.PilotUntil && !_onFoot && _pilotedAircraft == null) steerIn = PilotSteer(); // test: si resta in corsia come un giocatore
+        if (_time < _debug.PilotUntil && InCar) steerIn = PilotSteer(); // test: si resta in corsia come un giocatore
         if (_debug.AircraftTest && _time > 0.3f)
         {
             _debug.AircraftTest = false;
             StartAircraftTest();
+        }
+        if (_debug.BaggageTest && _time > 0.3f)
+        {
+            _debug.BaggageTest = false;
+            StartBaggageTest();
         }
         if (_debug.Slow) slow = true;
         while (_toggleIndex < _debug.Toggles.Count && _time >= _debug.Toggles[_toggleIndex])
@@ -879,6 +885,7 @@ public sealed partial class Game : IDisposable
                 _player.EngineOn = true;
             }
         }
+        else if (_onBaggage) UpdateBaggage(dt, steerIn, throttleIn, _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake); // vedi Game.Baggage.cs
         else if (_pilotedAircraft is { } aircraft)
         {
             aircraft.Update(dt, planeRoll, flightPitch, planeThrottle,
@@ -970,7 +977,7 @@ public sealed partial class Game : IDisposable
         _owned.Add(_player);
         _owned.AddRange(_parked);
         // I passanti non attraversano le auto del giocatore; le auto del traffico si fermano per loro
-        _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: _onFoot || _pilotedAircraft != null ? null : _player, makeWay: _traffic?.MakeWay);
+        _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: InCar ? _player : null, makeWay: _traffic?.MakeWay);
         _traffic?.Update(dt, _time, _world, _owned,
                          _onFoot && !_onTrain && !_kid.Hidden ? _kid.Position : null, ActivePos, _peds?.Positions);
         Mark("traffico+passanti");
@@ -999,7 +1006,7 @@ public sealed partial class Game : IDisposable
         float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(MathF.Abs(_trains.RideView.Speed) * 0.7f, 10f) : 0f;
         _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
         _camera.Extra = _pilotedAircraft != null ? 10f : _trainZoom;
-        _camera.ChaseExtra = _pilotedAircraft != null ? 6f : 0f;
+        _camera.ChaseExtra = _pilotedAircraft != null ? 6f : _onBaggage ? 1.5f : 0f;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
         else if (_pilotedAircraft is { } piloted && !_farView) FlightCamera(dt, piloted); // vedi Game.Aircraft.cs
@@ -1012,7 +1019,7 @@ public sealed partial class Game : IDisposable
             // invece indietreggia verso la camera non gira: arretra con lui, che resta di spalle
             _mouseLookIdle += dt;
             Vector3 kv = _kid.Velocity with { Y = 0f };
-            float follow = 0f, heading = _onFoot ? _kid.Yaw : _player.CameraYaw; // (nell'inversione a U la camera gira con l'auto)
+            float follow = 0f, heading = _onFoot ? _kid.Yaw : _onBaggage && _baggage != null ? _baggage.Yaw : _player.CameraYaw; // (nell'inversione a U la camera gira con l'auto)
             if (_onFoot && _mouseLookIdle > 0.6f && kv.LengthSquared() > 0.5f)
                 follow = Noise.Smooth(-0.2f, 0.5f, Vector3.Dot(Vector3.Normalize(kv), _camera.Forward));
             Vector3 camAt = ActivePos + ActiveVelocity * 0.3f;
@@ -1040,8 +1047,10 @@ public sealed partial class Game : IDisposable
             _kidAlpha = MathF.Min(1f - 0.8f * Noise.Smooth(0.06f, 0.4f, _camera.LookUp), Noise.Smooth(fadeStart, 1.3f, near));
         }
         UpdateMap(dt);
-        if (_engine != null) _engine.Horn = !_onFoot && _pilotedAircraft == null && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
-        if (_pilotedAircraft is { } engineAircraft)
+        if (_engine != null) _engine.Horn = (InCar || _onBaggage) && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
+        if (_onBaggage && _baggage != null) // il motorino del trattorino: basso, sale un poco col gas
+            _engine?.Update(dt, 0.12f + 0.3f * MathF.Abs(_baggage.Speed) / BaggageTrain.MaxSpeed, MathF.Abs(throttleIn) * 0.6f, running: true);
+        else if (_pilotedAircraft is { } engineAircraft)
             _engine?.Update(dt, 0.22f + 0.45f * engineAircraft.Throttle + 0.3f * engineAircraft.Speed / Aircraft.MaxSpeed, engineAircraft.Throttle, running: true);
         else _engine?.Update(dt, _player.Rpm, _player.Throttle, running: _player.EngineOn, skid: _player.Skid);
 
@@ -1063,7 +1072,8 @@ public sealed partial class Game : IDisposable
             string place = RoadNetwork.Current.SettlementAt(ActivePos.X, ActivePos.Z)?.Name
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
-                            + (_pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO freni, E per scendere da fermo"
+                            + (_onBaggage ? "  |  trenino dei bagagli: W/S o FRECCE avanti e indietro, A/D sterzo, SPAZIO freno, E per scendere da fermo"
+                              : _pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO freni, E per scendere da fermo"
                               : _onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
                             + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }
@@ -1242,6 +1252,8 @@ public sealed partial class Game : IDisposable
             if (aircraft == _pilotedAircraft || Vector2.Distance(new(aircraft.Position.X, aircraft.Position.Z), camFlat) < ViewRange + 5f)
                 aircraft.Collect(_opaque, night);
         _wreck?.Collect(_opaque);
+        if (_baggage != null && (_onBaggage || Vector2.Distance(new(_baggage.Position.X, _baggage.Position.Z), camFlat) < ViewRange + 6f))
+            _baggage.Collect(_opaque, night);
         if (_garage != null) CollectTurntable(_opaque);
         foreach (var car in _parked)
             if (Vector2.Distance(new Vector2(car.Position.X, car.Position.Z), camFlat) < ViewRange + 4f) car.Collect(_opaque);
@@ -1443,7 +1455,7 @@ public sealed partial class Game : IDisposable
         Mark("scena: personaggio e mappa");
         if (_garage == null) DrawCompass(size);
         if (_pilotedAircraft is { } aircraftHud) DrawAircraftHud(size, aircraftHud);
-        else if (_garage == null) DrawCarHealth(size);
+        else if (_garage == null && !_onBaggage) DrawCarHealth(size);
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
@@ -1610,6 +1622,7 @@ public sealed partial class Game : IDisposable
     private void ToggleOnFoot()
     {
         if (_wreck != null) return; // durante lo schianto (sotto la polvere) non si sale da nessuna parte
+        if (_onBaggage) { ExitBaggage(); return; }
         if (_pilotedAircraft is { } aircraft)
         {
             ExitAircraft(aircraft);
@@ -1696,6 +1709,7 @@ public sealed partial class Game : IDisposable
             StandFromSeat();
             return;
         }
+        if (NearbyBaggage()) { EnterBaggage(); return; } // il trenino dei bagagli: vedi Game.Baggage.cs
         if (NearbyAircraft() is { } nearbyAircraft)
         {
             EnterAircraft(nearbyAircraft);
@@ -2236,6 +2250,7 @@ public sealed partial class Game : IDisposable
         var at = new Vector2(_kid.Position.X, _kid.Position.Z);
         if (_trains != null && _trains.CanBoard(at, out _)) return "  (E per salire sul treno)";
         if (_kid.Seated) return "  (seduti: E o un passo per alzarsi)";
+        if (NearbyBaggage()) return "  (E per guidare il trenino dei bagagli)";
         if (NearbyAircraft() != null) return "  (E per salire sull'aereo)";
         if (_world.NearestSeat(_kid.Position, SeatReach) != null) return "  (E per sederti)";
         if (_traffic != null && _traffic.CanSteal(at, StealSpeed)) return "  (E per rubare l'auto)";
