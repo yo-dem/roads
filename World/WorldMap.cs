@@ -178,6 +178,34 @@ public sealed class WorldMap : IDisposable
     public bool IsRoad(Vector3 p) => ZoneAt(p)?.IsRoad(p) ?? false;
 
     /// <summary>
+    /// Un punto dell'aereo in volo urta qualcosa? Edifici e punti di riferimento (ingombro esatto), il tetto di un
+    /// edificio (la fascia alta del suo ingombro: gli hangar hanno registrati solo i muri), le chiome degli alberi.
+    /// Ritorna cosa ha urtato, o null.
+    /// </summary>
+    public string? AircraftHit(Vector3 p)
+    {
+        if (InsideSolid(p, 0.05f)) return "contro un edificio";
+        foreach (var zone in _zones.Values)
+        {
+            if (CellDistance(zone.X, zone.Z, p) > 16f) continue;
+            float lx = p.X - zone.Origin.X, lz = p.Z - zone.Origin.Z, ly = p.Y - zone.Origin.Y - zone.YOffset;
+            foreach (var (x, z, rs, y0, y1) in zone.SceneryObjects)
+            {
+                if (ly > y1 - 0.15f || ly < y0) continue;
+                float dx = lx - x, dz = lz - z, d2 = dx * dx + dz * dz;
+                if (rs > 0f)
+                {
+                    // Albero: la chioma (i 2/3 del raggio) e il tronco
+                    float r = ly > y0 + (y1 - y0) * 0.3f ? rs * 0.66f : MathF.Min(rs * 0.2f, 0.3f);
+                    if (d2 < r * r) return "contro un albero";
+                }
+                else if (ly > y1 - 1.4f && d2 < rs * rs * 0.25f) return "contro un tetto";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Il punto (allargato di <paramref name="margin"/>) sta dentro un edificio o un punto di riferimento? Per la camera:
     /// non deve mai entrarci. Si guardano anche i pezzi accanto (un edificio vicino al bordo può sconfinare).
     /// </summary>

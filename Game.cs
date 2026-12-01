@@ -807,7 +807,8 @@ public sealed partial class Game : IDisposable
             Console.WriteLine($"Test: auto puntata contro un'auto del traffico in {victim.Pos.X:F1}, {victim.Pos.Z:F1}");
         }
 
-        if (_onFoot)
+        if (_wreck != null) UpdateWreck(dt); // l'aereo si è schiantato: vedi Game.Aircraft.cs
+        else if (_onFoot)
         {
             // L'auto resta parcheggiata a motore spento.
             if (_debug.SitTest && !_kid.Busy && !_onTrain && !_kid.Seated)
@@ -884,6 +885,7 @@ public sealed partial class Game : IDisposable
                 _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake, _world, BlockedByOwnCars);
             if (_debug.Shots.Count > 0 && (int)(_time * 2f) != (int)((_time - dt) * 2f)) // test: lo stato del volo ogni mezzo secondo
                 Console.WriteLine($"  t={_time:F1} quota={aircraft.Height:F1} v={aircraft.Speed:F1} becc={aircraft.Pitch * 57.3f:F0} roll={aircraft.Roll * 57.3f:F0} su={aircraft.Up.Y:F2} {(aircraft.Airborne ? "in volo" : "a terra")}");
+            if (aircraft.Crashed != null) StartWreck(aircraft);
         }
         else
         {
@@ -1001,6 +1003,7 @@ public sealed partial class Game : IDisposable
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
         else if (_pilotedAircraft is { } piloted && !_farView) FlightCamera(dt, piloted); // vedi Game.Aircraft.cs
+        else if (_wreck != null && !_farView) WreckCamera(dt);
         else if (!_onTrain)
         {
             _flightCam = false;
@@ -1238,6 +1241,7 @@ public sealed partial class Game : IDisposable
         foreach (var aircraft in _aircraft)
             if (aircraft == _pilotedAircraft || Vector2.Distance(new(aircraft.Position.X, aircraft.Position.Z), camFlat) < ViewRange + 5f)
                 aircraft.Collect(_opaque, night);
+        _wreck?.Collect(_opaque);
         if (_garage != null) CollectTurntable(_opaque);
         foreach (var car in _parked)
             if (Vector2.Distance(new Vector2(car.Position.X, car.Position.Z), camFlat) < ViewRange + 4f) car.Collect(_opaque);
@@ -1605,6 +1609,7 @@ public sealed partial class Game : IDisposable
     /// </summary>
     private void ToggleOnFoot()
     {
+        if (_wreck != null) return; // durante lo schianto (sotto la polvere) non si sale da nessuna parte
         if (_pilotedAircraft is { } aircraft)
         {
             ExitAircraft(aircraft);

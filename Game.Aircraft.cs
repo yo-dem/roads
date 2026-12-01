@@ -39,6 +39,9 @@ public sealed partial class Game
 
     private void DisposeAircraft()
     {
+        _wreck?.Dispose();
+        _wreck = null;
+        _wreckPlane = null;
         foreach (var a in _aircraft) a.Dispose();
         _aircraft.Clear();
         _pilotedAircraft = null;
@@ -53,7 +56,7 @@ public sealed partial class Game
         float bestD = AircraftReach;
         foreach (var a in _aircraft)
         {
-            if (a.Airborne) continue;
+            if (a.Airborne || a.Wrecked) continue;
             foreach (float side in new[] { 1f, -1f })
             {
                 var door = a.DoorPoint(side);
@@ -62,6 +65,148 @@ public sealed partial class Game
             }
         }
         return best;
+    }
+
+    // ------------------------------------------------------------------ schianto
+
+    private AircraftWreck? _wreck;      // l'aereo si è schiantato: pezzi, fuoco e polvere (null se no)
+    private Aircraft? _wreckPlane;      // quello schiantato: ricompare al suo posto quando la polvere copre tutto
+    private bool _wreckRevealed;        // il personaggio è già lì, sotto la polvere
+
+    /// <summary>
+    /// L'aereo pilotato si è schiantato: al suo posto i pezzi (vedi <see cref="AircraftWreck"/>), il botto, e il
+    /// personaggio "a piedi" ma ancora nascosto finché la polvere non copre tutto.
+    /// </summary>
+    private void StartWreck(Aircraft aircraft)
+    {
+        var (why, at, velocity) = aircraft.Crashed!.Value;
+        _wreck?.Dispose();
+        _wreck = new AircraftWreck(aircraft.BuildWreckParts(_gl), aircraft.Pose, velocity, _world, _particles);
+        _wreckPlane = aircraft;
+        _wreckRevealed = false;
+        aircraft.Wreck();
+        _pilotedAircraft = null;
+        _flightCam = false;
+        _onFoot = true;
+        _kid.Appear(at with { Y = _world.GroundHeight(at) }, aircraft.Yaw);
+        _kid.Hide();
+        _engine?.Crash(1f);
+        Console.WriteLine($"Schianto {why}: l'aereo esplode");
+    }
+
+    private void UpdateWreck(float dt)
+    {
+        var wreck = _wreck!;
+        if (wreck.RevealAt == null && wreck.Time + dt >= AircraftWreck.DustAt)
+        {
+            // Un attimo prima che si alzi la polvere: si sceglie dove comparirà il personaggio (lì la polvere lo coprirà)
+            var spot = SafeSpotNear(wreck.Impact, 1.1f, 25f) ?? SafeSpotNear(wreck.Impact, Villager.Radius, 80f);
+            if (spot == null)
+            {
+                // (in mezzo al mare, lontano da tutto) accanto all'aereo che ricomparirà al suo posto
+                _wreckPlane?.Respawn();
+                var door = _wreckPlane?.DoorPoint(1f) ?? wreck.Impact;
+                spot = door with { Y = _world.GroundHeight(door) };
+            }
+            wreck.RevealAt = spot;
+        }
+        wreck.Update(dt, _world, _particles);
+        _player.Update(dt, Vector2.Zero, false, _world, _particles); // (l'auto resta dov'è)
+        if (!wreck.Cleared)
+        {
+            // Il personaggio (nascosto) segue il relitto: il mondo attorno si carica lì
+            var f = wreck.Focus;
+            _kid.Position = f with { Y = _world.GroundHeight(f) };
+        }
+        else if (!_wreckRevealed)
+        {
+            // Sotto la polvere: i pezzi sono spariti, il personaggio è in piedi lì, illeso; l'aereo torna al suo posto
+            _wreckRevealed = true;
+            var spot = wreck.RevealAt ?? wreck.Impact;
+            float yaw = OpenYaw(spot);
+            _kid.Appear(spot, yaw);
+            _footYaw = yaw;
+            _wreckPlane?.Respawn();
+            Console.WriteLine($"Il personaggio è illeso in {spot.X:F1}, {spot.Z:F1}; l'aereo è di nuovo al suo posto");
+        }
+        else _kid.Update(dt, Vector3.Zero, false, _world, _particles, BlockedByOwnCars);
+        if (!wreck.Done) return;
+        wreck.Dispose();
+        _wreck = null;
+        _wreckPlane = null;
+        _jumpQueued = false;
+    }
+
+    /// <summary>
+    /// Il punto più vicino a <paramref name="p"/> (entro <paramref name="reach"/>) dove il personaggio può stare in
+    /// piedi all'asciutto con <paramref name="clearance"/> di spazio libero attorno; null se non ce n'è.
+    /// </summary>
+    private Vector3? SafeSpotNear(Vector3 p, float clearance, float reach)
+    {
+        for (float r = 0f; r < reach; r += 0.75f)
+        {
+            int steps = r < 0.1f ? 1 : Math.Max(8, (int)(r * 4f));
+            for (int i = 0; i < steps; i++)
+            {
+                float a = i * MathF.Tau / steps;
+                var q = p + new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)) * r;
+                q.Y = _world.GroundHeight(q);
+                if (q.Y > Zone.WaterY && _world.IsWalkable(q, clearance) && !BlockedByOwnCars(q, clearance)) return q;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Verso dove far guardare il personaggio comparso dopo lo schianto: la camera gli starà alle spalle, quindi dietro
+    /// di lui non devono esserci muri, alberi o cespugli; tra le direzioni libere quella più vicina alla visuale attuale.
+    /// </summary>
+    private float OpenYaw(Vector3 spot)
+    {
+        var cam = _camera.Position;
+        float current = MathF.Atan2(spot.X - cam.X, spot.Z - cam.Z); // di spalle alla camera com'è ora
+        float best = current, bestTurn = float.MaxValue;
+        for (int i = 0; i < 16; i++)
+        {
+            float yaw = current + i * MathF.Tau / 16f;
+            var back = -new Vector3(MathF.Sin(yaw), 0f, MathF.Cos(yaw));
+            bool clear = true;
+            for (float d = 1.2f; d <= 4.8f && clear; d += 1.2f)
+            {
+                var q = spot + back * d;
+                q.Y = _world.GroundHeight(q);
+                clear = _world.IsWalkable(q, 0.35f) && !_world.InsideSolid(q + new Vector3(0f, 1.2f, 0f), 0.2f);
+            }
+            float turn = MathF.Abs(Noise.WrapAngle(yaw - current));
+            if (clear && turn < bestTurn) (best, bestTurn) = (yaw, turn);
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Durante lo schianto la camera si ferma e guarda il relitto da una certa distanza; quando la polvere si abbassa
+    /// scende dietro al personaggio, dove la vuole la visuale a piedi (così, finito lo schianto, non c'è nessuno scatto).
+    /// </summary>
+    private void WreckCamera(float dt)
+    {
+        var wreck = _wreck!;
+        Vector3 focus = _wreckRevealed ? _kid.Position + new Vector3(0f, 0.5f, 0f) : wreck.Focus + new Vector3(0f, 0.6f, 0f);
+        Vector3 eye = _camera.Position;
+        Vector3 flat = new(focus.X - eye.X, 0f, focus.Z - eye.Z);
+        Vector3 dir = flat.LengthSquared() > 0.01f ? Vector3.Normalize(flat) : new Vector3(MathF.Sin(_kid.Yaw), 0f, MathF.Cos(_kid.Yaw));
+        if (_wreckRevealed) dir = new Vector3(MathF.Sin(_kid.Yaw), 0f, MathF.Cos(_kid.Yaw));
+        float close = Noise.Smooth(AircraftWreck.EndAt - 1.9f, AircraftWreck.EndAt, wreck.Time);
+        float dist = Noise.Lerp(15f, 4.1f, close), height = Noise.Lerp(6.5f, 1.27f, close);
+        Vector3 want = focus - dir * dist + Vector3.UnitY * height;
+        eye = Vector3.Lerp(eye, want, Noise.Damp(_wreckRevealed ? 2.5f : 1.6f, dt));
+        // Mai sotto terra né dentro un muro
+        Vector3 back = eye - focus;
+        float len = back.Length();
+        if (len > 0.01f && FreeAlong(focus, back / len, len) is { } free) eye = focus + back / len * MathF.Max(free, MathF.Min(len, 2f));
+        eye.Y = MathF.Max(eye.Y, MathF.Max(_world.GroundHeight(eye), Zone.WaterY) + 0.4f);
+        _camera.Fix(eye, Vector3.Lerp(_camera.Target, focus, Noise.Damp(5f, dt)));
+        _camera.Floor = _camFloor = float.MinValue;
+        _cameraInside = _world.InsideSolid(eye, 0.15f);
     }
 
     private void EnterAircraft(Aircraft aircraft)
@@ -198,8 +343,7 @@ public sealed partial class Game
 
         // Avvisi
         bool blink = (_time * 2.5f) % 1f < 0.5f;
-        string? warn = a.SinceCrash < 3f ? "ATTERRAGGIO FALLITO"
-                     : a.Airborne && a.Stalling ? "STALLO: AUMENTA LA VELOCITA"
+        string? warn = a.Airborne && a.Stalling ? "STALLO: AUMENTA LA VELOCITA"
                      : !a.Airborne && a.Stalling ? "TROPPO LENTO PER DECOLLARE" : null;
         if (warn != null && blink)
             _hud.Text(warn, new Vector2(min.X + 10f * k, bottom.Y + 8f * k), 13f * k, new Vector4(1f, 0.3f, 0.25f, 1f));

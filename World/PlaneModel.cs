@@ -172,8 +172,14 @@ public static class PlaneModel
     /// cono di coda che si assottiglia, ala alta coi montanti, deriva a freccia, carrello triciclo con le carenature.
     /// Lungo 4,2, apertura 5,4.
     /// </summary>
-    internal static void HighWing(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller)
+    /// <param name="part">
+    /// Per il relitto: dà il pezzo (un costruttore a parte) a cui appartiene la sezione col centro dato; senza, tutto
+    /// finisce in <paramref name="mb"/> (l'aereo intero).
+    /// </param>
+    internal static void HighWing(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller,
+                                  Func<Vector3, MeshBuilder>? part = null)
     {
+        MeshBuilder P(Vector3 center) => part?.Invoke(center) ?? mb;
         const float Y0 = 0.62f; // asse della fusoliera
         Ring[] rings =
         [
@@ -189,7 +195,7 @@ public static class PlaneModel
             new(-2.05f, Y0 + 0.28f, 0.08f, 0.11f, 2.3f),
             new(-2.2f, Y0 + 0.3f, 0.04f, 0.06f, 2.2f),
         ];
-        Loft(mb, rings, 14, (c, a) =>
+        Vector3 HighPaint(Vector3 c, float a)
         {
             float up = MathF.Sin(a), side = MathF.Abs(MathF.Cos(a));
             // Parabrezza (davanti, in alto), finestrini laterali (con un montante a metà), lunotto
@@ -201,37 +207,46 @@ public static class PlaneModel
             if (up > -0.42f && up < -0.1f && side > 0.45f) return l.Stripe;
             if (up > -0.56f && up < -0.42f && side > 0.45f && c.Z < 1.2f) return l.Accent;
             return up < -0.9f ? l.Body * 0.9f : l.Body;
-        });
+        }
+        // Nel relitto la fusoliera si spezza dietro l'abitacolo
+        if (part == null) Loft(mb, rings, 14, HighPaint);
+        else
+        {
+            Loft(P(new Vector3(0f, Y0 + 0.1f, 0.9f)), rings[..7], 14, HighPaint);
+            Loft(P(new Vector3(0f, Y0 + 0.2f, -1.3f)), rings[6..], 14, HighPaint);
+        }
         // Ala alta, in due semiali leggermente a diedro; estremità colorate
         float wingY = Y0 + 0.62f;
         foreach (float s in new[] { 1f, -1f })
         {
-            Wing(mb, new Vector3(s * 0.3f, wingY, 0.42f), new Vector3(s * 2.75f, wingY + 0.09f, 0.4f), 0.82f, 0.62f, 0.11f, l.Body, l.Accent);
+            var half = P(new Vector3(s * 1.5f, wingY, 0.42f));
+            Wing(half, new Vector3(s * 0.3f, wingY, 0.42f), new Vector3(s * 2.75f, wingY + 0.09f, 0.4f), 0.82f, 0.62f, 0.11f, l.Body, l.Accent);
             // Montante dalla pancia all'ala
-            Strut(mb, new Vector3(s * 0.34f, Y0 - 0.2f, 0.42f), new Vector3(s * 1.55f, wingY - 0.02f, 0.45f), 0.05f, l.Body * 0.92f);
+            Strut(half, new Vector3(s * 0.34f, Y0 - 0.2f, 0.42f), new Vector3(s * 1.55f, wingY - 0.02f, 0.45f), 0.05f, l.Body * 0.92f);
             // Luci di navigazione (rossa a sinistra, verde a destra)
             glow.AddBox(new Vector3(s * 2.8f, wingY + 0.09f, 0.62f), new Vector3(0.05f, 0.04f, 0.08f), s > 0f ? new Vector3(1f, 0.1f, 0.1f) : new Vector3(0.1f, 1f, 0.2f));
         }
         // Piani di coda e deriva a freccia
         foreach (float s in new[] { 1f, -1f })
-            Wing(mb, new Vector3(s * 0.06f, Y0 + 0.3f, -1.88f), new Vector3(s * 1.0f, Y0 + 0.3f, -1.98f), 0.52f, 0.32f, 0.06f, l.Body, l.Accent);
-        Wing(mb, new Vector3(0f, Y0 + 0.36f, -1.85f), new Vector3(0f, Y0 + 1.15f, -2.28f), 0.66f, 0.34f, 0.07f, l.Stripe, l.Accent, vertical: true);
+            Wing(P(new Vector3(s * 0.5f, Y0 + 0.3f, -1.93f)), new Vector3(s * 0.06f, Y0 + 0.3f, -1.88f), new Vector3(s * 1.0f, Y0 + 0.3f, -1.98f), 0.52f, 0.32f, 0.06f, l.Body, l.Accent);
+        Wing(P(new Vector3(0f, Y0 + 0.75f, -2.05f)), new Vector3(0f, Y0 + 0.36f, -1.85f), new Vector3(0f, Y0 + 1.15f, -2.28f), 0.66f, 0.34f, 0.07f, l.Stripe, l.Accent, vertical: true);
         glow.AddBox(new Vector3(0f, Y0 + 1.17f, -2.3f), new Vector3(0.04f, 0.05f, 0.05f), new Vector3(1f, 1f, 1f)); // luce di coda
         // Elica bipala, ogiva del colore della fascia
         propeller(new Vector3(0f, Y0, 2.0f), 0.72f, 2, l.Stripe);
         // Carrello triciclo: gambe a balestra con le carenature, ruotino anteriore
         foreach (float s in new[] { 1f, -1f })
         {
-            Strut(mb, new Vector3(s * 0.3f, Y0 - 0.22f, 0.28f), new Vector3(s * 0.82f, 0.24f, 0.25f), 0.045f, Metal);
-            Wheel(mb, new Vector3(s * 0.86f, 0.17f, 0.25f), 0.17f, 0.09f);
-            Loft(mb, [new Ring(0.5f, 0.2f, 0.001f, 0.001f, 2f, s * 0.86f), new Ring(0.36f, 0.2f, 0.07f, 0.16f, 2.2f, s * 0.86f),
+            var leg = P(new Vector3(s * 0.6f, 0.3f, 0.25f));
+            Strut(leg, new Vector3(s * 0.3f, Y0 - 0.22f, 0.28f), new Vector3(s * 0.82f, 0.24f, 0.25f), 0.045f, Metal);
+            Wheel(P(new Vector3(s * 0.86f, 0.17f, 0.25f)), new Vector3(s * 0.86f, 0.17f, 0.25f), 0.17f, 0.09f);
+            Loft(leg, [new Ring(0.5f, 0.2f, 0.001f, 0.001f, 2f, s * 0.86f), new Ring(0.36f, 0.2f, 0.07f, 0.16f, 2.2f, s * 0.86f),
                       new Ring(0.12f, 0.21f, 0.07f, 0.15f, 2.2f, s * 0.86f), new Ring(-0.02f, 0.24f, 0.001f, 0.06f, 2f, s * 0.86f)], 8, (_, _) => l.Body);
         }
-        Strut(mb, new Vector3(0f, Y0 - 0.2f, 1.55f), new Vector3(0f, 0.15f, 1.6f), 0.04f, Metal);
-        Wheel(mb, new Vector3(0f, 0.13f, 1.6f), 0.13f, 0.07f);
+        Strut(P(new Vector3(0f, 0.4f, 1.58f)), new Vector3(0f, Y0 - 0.2f, 1.55f), new Vector3(0f, 0.15f, 1.6f), 0.04f, Metal);
+        Wheel(P(new Vector3(0f, 0.13f, 1.6f)), new Vector3(0f, 0.13f, 1.6f), 0.13f, 0.07f);
         // Gradino e maniglia della porta
         foreach (float s in new[] { 1f, -1f })
-            mb.AddBox(new Vector3(s * 0.43f, 0.32f, 0.25f), new Vector3(0.12f, 0.02f, 0.1f), Metal);
+            P(new Vector3(0f, Y0 + 0.1f, 0.9f)).AddBox(new Vector3(s * 0.43f, 0.32f, 0.25f), new Vector3(0.12f, 0.02f, 0.1f), Metal);
     }
 
     // ------------------------------------------------------------------ bimotore ad ala bassa
@@ -240,8 +255,10 @@ public static class PlaneModel
     /// Bimotore da trasporto leggero ad ala bassa (tipo navetta regionale): muso lungo, cabina con la fila di oblò,
     /// coda a T rovesciata, due gondole motore sull'ala con le eliche tripala, carrello alto. Lungo 6, apertura 7,4.
     /// </summary>
-    internal static void LowWingTwin(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller)
+    internal static void LowWingTwin(MeshBuilder mb, MeshBuilder glow, Livery l, Action<Vector3, float, int, Vector3> propeller,
+                                     Func<Vector3, MeshBuilder>? part = null)
     {
+        MeshBuilder P(Vector3 center) => part?.Invoke(center) ?? mb;
         const float Y0 = 0.98f;
         Ring[] rings =
         [
@@ -257,7 +274,7 @@ public static class PlaneModel
             new(-2.95f, Y0 + 0.34f, 0.1f, 0.12f, 2.3f),
             new(-3.05f, Y0 + 0.36f, 0.04f, 0.05f, 2.2f),
         ];
-        Loft(mb, rings, 16, (c, a) =>
+        Vector3 TwinPaint(Vector3 c, float a)
         {
             float up = MathF.Sin(a), side = MathF.Abs(MathF.Cos(a));
             if (c.Z > 1.6f && c.Z < 2.45f && up > 0.3f && c.Z < 1.6f + (up + 0.1f) * 0.9f) return GlassDark;        // parabrezza
@@ -267,15 +284,23 @@ public static class PlaneModel
             if (up > -0.25f && up < -0.1f && side > 0.6f) return l.Accent;
             if (c.Z < -0.6f && c.Z > -1.4f && up > -0.05f && up < 0.5f && MathF.Cos(a) > 0.8f && MathF.Abs(c.Z + 1.0f) < 0.22f) return l.Body * 0.82f; // porta
             return up < -0.85f ? l.Body * 0.88f : l.Body;
-        });
+        }
+        // Nel relitto la fusoliera si spezza a metà cabina
+        if (part == null) Loft(mb, rings, 16, TwinPaint);
+        else
+        {
+            Loft(P(new Vector3(0f, Y0, 1.6f)), rings[..6], 16, TwinPaint);
+            Loft(P(new Vector3(0f, Y0 + 0.1f, -1.4f)), rings[5..], 16, TwinPaint);
+        }
         // Ala bassa con diedro e le due gondole
         float wingY = Y0 - 0.36f;
         foreach (float s in new[] { 1f, -1f })
         {
-            Wing(mb, new Vector3(s * 0.35f, wingY, 0.5f), new Vector3(s * 3.7f, wingY + 0.24f, 0.35f), 1.05f, 0.55f, 0.15f, l.Body, l.Accent);
+            Wing(P(new Vector3(s * 2.1f, wingY + 0.1f, 0.45f)), new Vector3(s * 0.35f, wingY, 0.5f), new Vector3(s * 3.7f, wingY + 0.24f, 0.35f), 1.05f, 0.55f, 0.15f, l.Body, l.Accent);
             glow.AddBox(new Vector3(s * 3.76f, wingY + 0.24f, 0.55f), new Vector3(0.05f, 0.04f, 0.08f), s > 0f ? new Vector3(1f, 0.1f, 0.1f) : new Vector3(0.1f, 1f, 0.2f));
             float nx = s * 1.55f, ny = wingY + 0.12f;
-            Loft(mb, [new Ring(1.75f, ny, 0.12f, 0.12f, 2f, nx), new Ring(1.62f, ny, 0.22f, 0.21f, 2.3f, nx), new Ring(1.2f, ny + 0.02f, 0.25f, 0.27f, 2.6f, nx),
+            var nacelle = P(new Vector3(nx, ny, 0.6f));
+            Loft(nacelle, [new Ring(1.75f, ny, 0.12f, 0.12f, 2f, nx), new Ring(1.62f, ny, 0.22f, 0.21f, 2.3f, nx), new Ring(1.2f, ny + 0.02f, 0.25f, 0.27f, 2.6f, nx),
                       new Ring(0.3f, ny + 0.02f, 0.25f, 0.27f, 2.6f, nx), new Ring(-0.35f, ny + 0.04f, 0.14f, 0.15f, 2.4f, nx), new Ring(-0.6f, ny + 0.05f, 0.04f, 0.05f, 2.2f, nx)],
                  12, (c, a) =>
                  {
@@ -287,20 +312,22 @@ public static class PlaneModel
                  });
             propeller(new Vector3(nx, ny, 1.72f), 0.82f, 3, l.Body);
             // Scarichi
-            mb.AddBox(new Vector3(nx + s * 0.2f, ny - 0.05f, 0.95f), new Vector3(0.06f, 0.06f, 0.25f), Rubber);
+            nacelle.AddBox(new Vector3(nx + s * 0.2f, ny - 0.05f, 0.95f), new Vector3(0.06f, 0.06f, 0.25f), Rubber);
             // Carrello principale sotto la gondola: gamba, forcella, due ruote
-            Strut(mb, new Vector3(nx, ny - 0.22f, 0.65f), new Vector3(nx, 0.26f, 0.6f), 0.07f, Metal);
-            Strut(mb, new Vector3(nx, ny - 0.18f, 0.95f), new Vector3(nx, 0.45f, 0.62f), 0.035f, Metal);
-            foreach (float w in new[] { -0.07f, 0.07f }) Wheel(mb, new Vector3(nx + w, 0.21f, 0.6f), 0.21f, 0.08f);
+            var leg = P(new Vector3(nx, 0.45f, 0.62f));
+            Strut(leg, new Vector3(nx, ny - 0.22f, 0.65f), new Vector3(nx, 0.26f, 0.6f), 0.07f, Metal);
+            Strut(leg, new Vector3(nx, ny - 0.18f, 0.95f), new Vector3(nx, 0.45f, 0.62f), 0.035f, Metal);
+            foreach (float w in new[] { -0.07f, 0.07f })
+                Wheel(P(new Vector3(nx + w, 0.21f, 0.6f)), new Vector3(nx + w, 0.21f, 0.6f), 0.21f, 0.08f);
         }
         // Coda: deriva alta e piani orizzontali
-        Wing(mb, new Vector3(0f, Y0 + 0.4f, -2.45f), new Vector3(0f, Y0 + 1.5f, -2.95f), 1.0f, 0.5f, 0.09f, l.Stripe, l.Accent, vertical: true);
+        Wing(P(new Vector3(0f, Y0 + 0.95f, -2.7f)), new Vector3(0f, Y0 + 0.4f, -2.45f), new Vector3(0f, Y0 + 1.5f, -2.95f), 1.0f, 0.5f, 0.09f, l.Stripe, l.Accent, vertical: true);
         foreach (float s in new[] { 1f, -1f })
-            Wing(mb, new Vector3(s * 0.08f, Y0 + 0.36f, -2.55f), new Vector3(s * 1.4f, Y0 + 0.42f, -2.72f), 0.68f, 0.38f, 0.07f, l.Body, l.Accent);
+            Wing(P(new Vector3(s * 0.7f, Y0 + 0.4f, -2.63f)), new Vector3(s * 0.08f, Y0 + 0.36f, -2.55f), new Vector3(s * 1.4f, Y0 + 0.42f, -2.72f), 0.68f, 0.38f, 0.07f, l.Body, l.Accent);
         glow.AddBox(new Vector3(0f, Y0 + 1.52f, -2.97f), new Vector3(0.04f, 0.05f, 0.05f), new Vector3(1f, 1f, 1f));
         glow.AddBox(new Vector3(0f, Y0 + 0.55f, -1.0f), new Vector3(0.06f, 0.04f, 0.08f), new Vector3(1f, 0.15f, 0.1f)); // anticollisione
         // Ruotino anteriore
-        Strut(mb, new Vector3(0f, Y0 - 0.3f, 2.25f), new Vector3(0f, 0.17f, 2.3f), 0.05f, Metal);
-        Wheel(mb, new Vector3(0f, 0.15f, 2.3f), 0.15f, 0.08f);
+        Strut(P(new Vector3(0f, 0.45f, 2.28f)), new Vector3(0f, Y0 - 0.3f, 2.25f), new Vector3(0f, 0.17f, 2.3f), 0.05f, Metal);
+        Wheel(P(new Vector3(0f, 0.15f, 2.3f)), new Vector3(0f, 0.15f, 2.3f), 0.15f, 0.08f);
     }
 }

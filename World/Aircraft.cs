@@ -38,9 +38,16 @@ public sealed class Aircraft : IDisposable
     public bool Airborne { get; private set; }
     /// <summary>Il pilota sta tirando su il muso a terra ma l'aereo è ancora troppo lento per staccarsi.</summary>
     public bool Stalling { get; private set; }
-    /// <summary>L'ultimo atterraggio finito male (secondi fa, per l'avviso a schermo).</summary>
-    public float SinceCrash { get; private set; } = float.MaxValue;
     public float Height { get; private set; } // dal suolo
+    /// <summary>Si è schiantato e non è ancora ricomparso al suo posto: non si vede, non ingombra, non ci si sale.</summary>
+    public bool Wrecked { get; private set; }
+    /// <summary>Lo schianto appena avvenuto (cosa è successo, dove, a che velocità): lo raccoglie il gioco.</summary>
+    public (string Why, Vector3 At, Vector3 Velocity)? Crashed { get; private set; }
+
+    public readonly PlaneModel.Livery Livery;
+    private readonly Vector3 _homePos;  // il suo posto nell'hangar o sul piazzale: lì ricompare dopo uno schianto
+    private readonly float _homeYaw;
+    private readonly Vector3[] _contacts; // punti del modello che toccano per primi: muso, coda, deriva, estremità delle ali
 
     private readonly Mesh _body, _glow;
     private readonly List<(Mesh Mesh, Vector3 At)> _props = new();
@@ -60,8 +67,14 @@ public sealed class Aircraft : IDisposable
     public Aircraft(GL gl, Vector3 position, float yaw, bool twin, PlaneModel.Livery livery)
     {
         Twin = twin;
-        Position = position;
-        Yaw = yaw;
+        Livery = livery;
+        Position = _homePos = position;
+        Yaw = _homeYaw = yaw;
+        _contacts = twin
+            ? [new(0f, 0.86f, 3.05f), new(0f, 1.34f, -3.05f), new(0f, 2.46f, -2.95f), new(3.72f, 0.86f, 0.35f), new(-3.72f, 0.86f, 0.35f),
+               new(1.4f, 1.42f, -2.72f), new(-1.4f, 1.42f, -2.72f), new(0f, 0.45f, 1.2f)]
+            : [new(0f, 0.62f, 2.1f), new(0f, 0.92f, -2.2f), new(0f, 1.77f, -2.28f), new(2.78f, 1.33f, 0.4f), new(-2.78f, 1.33f, 0.4f),
+               new(1.0f, 0.92f, -1.98f), new(-1.0f, 0.92f, -1.98f), new(0f, 1.36f, 0.3f), new(0f, 0.3f, 0.5f)];
         var mb = new MeshBuilder();
         var glow = new MeshBuilder();
         void Propeller(Vector3 at, float radius, int blades, Vector3 spinner)
@@ -96,6 +109,22 @@ public sealed class Aircraft : IDisposable
         SyncAttitude();
     }
 
+    /// <summary>Dopo lo schianto: di nuovo intero, fermo al suo posto nell'hangar o sul piazzale.</summary>
+    public void Respawn()
+    {
+        Place(_homePos, _homeYaw);
+        Height = 0f;
+        Wrecked = false;
+        Crashed = null;
+    }
+
+    /// <summary>Il gioco ha preso lo schianto: l'aereo sparisce (al suo posto volano i pezzi) finché non ricompare.</summary>
+    public void Wreck()
+    {
+        Wrecked = true;
+        Crashed = null;
+    }
+
     /// <summary>
     /// Un passo di simulazione. <paramref name="roll"/>: +1 a destra (a terra sterza), <paramref name="pitch"/>: +1 muso
     /// in su, <paramref name="throttleChange"/>: +1 aumenta la potenza, -1 la diminuisce (la leva resta dove la si
@@ -105,8 +134,8 @@ public sealed class Aircraft : IDisposable
                        Func<Vector3, float, bool> blocked)
     {
         Throttle = Math.Clamp(Throttle + throttleChange * 0.45f * dt, 0f, 1f);
+        if (Wrecked || Crashed != null) return;
         _propAngle += (4f + 55f * Throttle + Speed * 0.6f) * dt;
-        SinceCrash += dt;
         float ground = Floor(world, Position);
 
         if (!Airborne) Taxi(dt, roll, pitch, brake, world, blocked, ground);
@@ -148,9 +177,11 @@ public sealed class Aircraft : IDisposable
         Vector3 dir = new(MathF.Sin(Yaw), 0f, MathF.Cos(Yaw));
         Vector3 next = Position + dir * Speed * dt;
         Vector3 nose = next + dir * HalfLength;
-        if (Speed > 0.01f && (!world.IsWalkable(nose, 0.4f) || blocked(nose, 0.4f)))
+        var at = Matrix4x4.CreateFromQuaternion(Attitude) * Matrix4x4.CreateTranslation(next);
+        bool wingHit = world.InsideSolid(Vector3.Transform(_contacts[3], at), 0.05f) || world.InsideSolid(Vector3.Transform(_contacts[4], at), 0.05f);
+        if (Speed > 0.01f && (!world.IsWalkable(nose, 0.4f) || blocked(nose, 0.4f) || wingHit))
         {
-            if (Speed > 9f) Crash("Urto mentre rullava");
+            if (Speed > 9f) { Crash("urto mentre rullava"); return; }
             Speed = 0f;
             next = Position;
         }
@@ -204,26 +235,71 @@ public sealed class Aircraft : IDisposable
         Position += new Vector3(f.X, 0f, f.Z) * Speed * dt;
         Position.Y = MathF.Min(Position.Y + _climb * dt, Ceiling);
 
+        // Muso, coda, deriva, estremità delle ali: a terra, in acqua, contro edifici, tetti, alberi, aerei parcheggiati
+        var model = Model;
+        foreach (var local in _contacts)
+        {
+            Vector3 p = Vector3.Transform(local, model);
+            float under = Floor(world, p);
+            if (p.Y < under - 0.08f)
+            {
+                Crash(world.GroundHeight(p) < Zone.WaterY ? "in acqua" : "a terra");
+                return;
+            }
+            if (p.Y - under < 30f && world.AircraftHit(p) is { } what) { Crash(what); return; }
+            if (p.Y - under < 3f && world.AircraftObstacle?.Invoke(p, 0.1f) == true) { Crash("contro un aereo"); return; }
+        }
+
         float floor = Floor(world, Position);
         if (Position.Y > floor) return;
-        // Contatto col suolo: piano, ali dritte, non capovolti, discesa dolce = atterraggio
+        // Contatto col suolo: piano, ali dritte, non capovolti, discesa dolce = atterraggio; se no lo schianto
         Position.Y = floor;
-        bool water = world.GroundHeight(Position) < Zone.WaterY;
-        if (water) Crash("Ammaraggio");
-        else if (_climb < -4.5f || MathF.Abs(Roll) > 0.45f || Pitch < -0.25f || up.Y < 0.8f) Crash("Atterraggio troppo duro");
+        if (world.GroundHeight(Position) < Zone.WaterY) { Crash("in acqua"); return; }
+        if (_climb < -4.5f || MathF.Abs(Roll) > 0.45f || Pitch < -0.25f || up.Y < 0.8f) { Crash("atterraggio troppo duro"); return; }
         Airborne = false;
         Pitch = Roll = _climb = 0f;
-        if (water) Speed = 0f;
     }
 
+    /// <summary>Lo schianto: l'aereo resta com'è (posizione, assetto, velocità) per il relitto; il gioco lo raccoglie.</summary>
     private void Crash(string why)
     {
-        Console.WriteLine($"Aereo: {why.ToLowerInvariant()} a {Speed:F0} u/s");
-        Speed = Throttle = 0f;
-        Pitch = Roll = _climb = 0f;
-        Airborne = false;
-        SinceCrash = 0f;
+        Console.WriteLine($"Aereo distrutto: {why} a {Speed:F0} u/s");
+        Crashed = (why, Position, Velocity);
+        Throttle = 0f;
     }
+
+    /// <summary>
+    /// I pezzi del relitto: l'aereo ricostruito per parti (fusoliera spezzata in due, semiali, piani di coda, deriva,
+    /// gambe del carrello, ogni ruota, ogni elica), ognuna col suo perno nel sistema del modello e il suo tipo.
+    /// </summary>
+    public List<(Mesh Mesh, Vector3 Pivot, AircraftWreck.Kind Kind)> BuildWreckParts(GL gl)
+    {
+        var builders = new Dictionary<Vector3, MeshBuilder>();
+        var parts = new List<(Mesh, Vector3, AircraftWreck.Kind)>();
+        MeshBuilder Part(Vector3 center) => builders.TryGetValue(center, out var b) ? b : builders[center] = new MeshBuilder();
+        void Propeller(Vector3 at, float radius, int blades, Vector3 spinner)
+        {
+            var pm = new MeshBuilder { Transform = Matrix4x4.CreateRotationZ(_propAngle) * Matrix4x4.CreateTranslation(at) };
+            PlaneModel.Propeller(pm, Vector3.Zero, radius, blades, 0f, spinner);
+            parts.Add((pm.Build(gl), at, AircraftWreck.Kind.Propeller));
+        }
+        var unused = new MeshBuilder();
+        if (Twin) PlaneModel.LowWingTwin(unused, new MeshBuilder(), Livery, Propeller, Part);
+        else PlaneModel.HighWing(unused, new MeshBuilder(), Livery, Propeller, Part);
+        foreach (var (center, b) in builders)
+        {
+            if (b.IsEmpty) continue;
+            // Le ruote stanno in basso, piccole; la fusoliera sull'asse; il resto sono lamiere
+            var kind = center.Y < 0.25f ? AircraftWreck.Kind.Wheel
+                     : MathF.Abs(center.X) < 0.01f && (center.Z > 0.5f || center.Z < -1f) && center.Y < 1.2f && center.Y > 0.5f ? AircraftWreck.Kind.Body
+                     : AircraftWreck.Kind.Panel;
+            parts.Add((b.Build(gl), center, kind));
+        }
+        return parts;
+    }
+
+    /// <summary>La matrice del modello in quel momento (il relitto parte da qui).</summary>
+    public Matrix4x4 Pose => Model;
 
     /// <summary>Punto (mondo) accanto alla porta, da quella parte (+1 sinistra, -1 destra): lì si sale e si scende.</summary>
     public Vector3 DoorPoint(float side) => ToWorld(new Vector3(side * (HalfBody + 0.55f), 0f, Twin ? -1.3f : 0.2f));
@@ -238,7 +314,7 @@ public sealed class Aircraft : IDisposable
     /// <summary>Un cerchio a terra tocca l'aereo (fermo a terra)? Fusoliera e, nel bimotore, le gondole sotto l'ala.</summary>
     public bool Blocks(Vector3 p, float r)
     {
-        if (Airborne || MathF.Abs(p.Y - Position.Y) > 2.5f) return false;
+        if (Airborne || Wrecked || MathF.Abs(p.Y - Position.Y) > 2.5f) return false;
         Vector2 d = new(p.X - Position.X, p.Z - Position.Z);
         if (d.LengthSquared() > 25f) return false;
         float c = MathF.Cos(Yaw), s = MathF.Sin(Yaw);
@@ -251,6 +327,11 @@ public sealed class Aircraft : IDisposable
     }
 
     public void Collect(List<DrawItem> items, float night)
+    {
+        if (!Wrecked) CollectIntact(items, night);
+    }
+
+    private void CollectIntact(List<DrawItem> items, float night)
     {
         var model = Model;
         items.Add(new DrawItem(_body, model));

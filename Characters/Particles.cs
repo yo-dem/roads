@@ -12,6 +12,7 @@ public sealed class Particles : IDisposable
         public Vector3 Pos, Vel;
         public float Age, Life, Size, Spin;
         public bool Ember, Cloud, Shard, Smoke, Flame;
+        public bool Settle; // polvere dello schianto: si gonfia, resta, poi si abbassa schiacciandosi a terra
         public float Dark;  // fumo: 0 grigio chiaro, 1 quasi nero
         public float Floor; // le schegge cadono fin qui e rimbalzano
     }
@@ -74,6 +75,97 @@ public sealed class Particles : IDisposable
     }
 
     private float R(float a, float b) => a + _rng.NextSingle() * (b - a);
+
+    private Vector3 RandomDir()
+    {
+        float y = R(-1f, 1f), a = R(0f, MathF.Tau), r = MathF.Sqrt(1f - y * y);
+        return new Vector3(MathF.Cos(a) * r, y, MathF.Sin(a) * r);
+    }
+
+    /// <summary>
+    /// L'esplosione di un aereo: palla di fuoco (fiamme grandi che si allargano), fumo nero che sale, schegge che
+    /// schizzano lungo la corsa (<paramref name="drift"/>, la velocità al momento dell'urto) e ricadono fino a
+    /// <paramref name="floor"/>, scintille e uno sbuffo di polvere a terra.
+    /// </summary>
+    public void Explosion(Vector3 at, Vector3 drift, float floor)
+    {
+        for (int i = 0; i < 34; i++)
+        {
+            var d = RandomDir();
+            _list.Add(new P
+            {
+                Pos = at + d * R(0f, 0.6f),
+                Vel = drift * 0.15f + d * R(2f, 6.5f) + new Vector3(0f, R(0.5f, 2.5f), 0f),
+                Life = R(0.45f, 1.0f),
+                Size = R(0.45f, 1.1f),
+                Spin = R(-6f, 6f),
+                Flame = true,
+                Dark = _rng.NextSingle(),
+            });
+        }
+        for (int i = 0; i < 22; i++)
+        {
+            var d = RandomDir() with { Y = MathF.Abs(RandomDir().Y) };
+            _list.Add(new P
+            {
+                Pos = at + d * R(0.2f, 1.2f),
+                Vel = drift * 0.1f + d * R(1f, 3f) + new Vector3(0f, R(2f, 3.6f), 0f),
+                Life = R(2.2f, 3.6f),
+                Size = R(0.55f, 1.15f),
+                Spin = R(-1f, 1f),
+                Cloud = true,
+                Smoke = true,
+                Dark = R(0.25f, 0.8f),
+            });
+        }
+        for (int i = 0; i < 40; i++)
+        {
+            var d = RandomDir();
+            _list.Add(new P
+            {
+                Pos = at + d * 0.3f,
+                Vel = drift * R(0.2f, 0.6f) + d * R(3f, 10f) + new Vector3(0f, R(2f, 6f), 0f),
+                Life = R(2.2f, 3.4f),
+                Size = R(0.06f, 0.2f),
+                Spin = R(-12f, 12f),
+                Shard = true,
+                Floor = floor,
+            });
+        }
+        Sparks(at, Vector3.UnitY, 18);
+        for (int i = 0; i < 10; i++)
+        {
+            float a = R(0f, MathF.Tau);
+            RoadDust(new Vector3(at.X, floor, at.Z) + new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)) * R(0.5f, 2f),
+                     new Vector3(MathF.Cos(a), 0.2f, MathF.Sin(a)) * 3f, 1f);
+        }
+    }
+
+    /// <summary>
+    /// La nuvola di polvere che copre il relitto: sbuffi grandi color terra attorno a <paramref name="at"/> (a terra) in
+    /// un cerchio di raggio <paramref name="radius"/>. Si gonfiano in un attimo, restano sospesi per
+    /// <paramref name="hold"/> secondi e poi si abbassano schiacciandosi al suolo fino a sparire.
+    /// </summary>
+    public void CrashDust(Vector3 at, float radius, int count, float size, float hold)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            float a = R(0f, MathF.Tau), r = radius * MathF.Sqrt(_rng.NextSingle());
+            var dir = new Vector3(MathF.Cos(a), 0f, MathF.Sin(a));
+            _list.Add(new P
+            {
+                Pos = at + dir * r + new Vector3(0f, R(0.2f, 1.1f) * size, 0f),
+                Vel = dir * R(0.3f, 1.2f) + new Vector3(0f, R(0.2f, 0.6f), 0f),
+                Life = hold + R(1.8f, 2.3f),
+                Size = size * R(0.75f, 1.25f),
+                Spin = R(-0.5f, 0.5f),
+                Cloud = true,
+                Settle = true,
+                Floor = at.Y,
+                Dark = hold, // (qui: quanto resta sospesa)
+            });
+        }
+    }
 
     public void Dust(Vector3 pos, int count = 3)
     {
@@ -183,6 +275,11 @@ public sealed class Particles : IDisposable
                     p.Spin *= 0.5f;
                 }
             }
+            else if (p.Settle)
+            {
+                p.Vel *= MathF.Exp(-1.4f * dt);
+                if (p.Age > p.Dark) p.Pos.Y += (p.Floor - p.Pos.Y) * Roads.World.Noise.Damp(1.8f, dt); // si abbassa
+            }
             else p.Vel *= MathF.Exp((p.Smoke ? -0.6f : p.Flame ? -1f : p.Cloud ? -1.6f : -2.5f) * dt);
             if (p.Ember) p.Pos.X += MathF.Sin(p.Age * 7f + p.Spin) * 0.3f * dt;
             _list[i] = p;
@@ -199,9 +296,17 @@ public sealed class Particles : IDisposable
                 : p.Flame ? (1f - t) * (0.8f + 0.4f * MathF.Sin(p.Age * 40f + p.Spin)) // si restringe tremolando
                 : p.Cloud ? MathF.Sqrt(MathF.Min(1f, t * 4f)) * (1f - t * t) * (1f + t)  // si gonfia e poi svanisce
                 : MathF.Sin(MathF.PI * MathF.Min(1f, t * 1.3f + 0.15f)));
+            float flat = 1f;
+            if (p.Settle)
+            {
+                // Si gonfia in mezzo secondo, resta, poi si allarga un poco schiacciandosi a terra e svanisce
+                float u = Math.Clamp((p.Age - p.Dark) / MathF.Max(p.Life - p.Dark, 0.1f), 0f, 1f);
+                s = p.Size * Roads.World.Noise.Smooth(0f, 0.45f, p.Age) * (1f + 0.35f * u) * (1f - u * u);
+                flat = 1f - 0.6f * u;
+            }
             if (s <= 0.001f) continue;
             // Le fiamme sono lingue: più alte che larghe
-            var scale = p.Flame ? Matrix4x4.CreateScale(s, s * 1.8f, s) : Matrix4x4.CreateScale(s);
+            var scale = p.Flame ? Matrix4x4.CreateScale(s, s * 1.8f, s) : Matrix4x4.CreateScale(s, s * flat, s);
             var m = scale * Matrix4x4.CreateRotationY(p.Age * p.Spin)
                     * (p.Shard ? Matrix4x4.CreateRotationX(p.Age * p.Spin * 0.7f) : Matrix4x4.Identity) * Matrix4x4.CreateTranslation(p.Pos);
             var mesh = p.Shard ? _shard : p.Ember ? _ember : p.Flame ? (p.Dark > 0.45f ? _flame : _flameCore)
