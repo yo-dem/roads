@@ -519,12 +519,11 @@ public sealed partial class Game : IDisposable
         float moveY = (K(Key.W, Key.Up) ? 1f : 0f) - (K(Key.S, Key.Down) ? 1f : 0f);
         // Controller (si somma alla tastiera): vedi Game.Gamepad.cs
         var pad = ReadPad();
-        float planeArrows = (_keyboard.IsKeyPressed(Key.Down) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.Up) ? 1f : 0f);
-        float planeWasd = (_keyboard.IsKeyPressed(Key.W) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.S) ? 1f : 0f);
-        float planeTriggers = pad.Gas - pad.Brake;
-        float taxiThrottle = Math.Clamp(planeArrows + planeWasd + planeTriggers, -1f, 1f);
-        float flightThrottle = Math.Clamp((sprint ? 0f : planeArrows) + planeTriggers, -1f, 1f);
-        float flightPitch = Math.Clamp(planeWasd + (sprint ? planeArrows : 0f) + pad.MoveY, -1f, 1f);
+        // In aereo (vedi Game.Aircraft.cs): A/D rollio, W/S beccheggio (S tira su il muso), frecce su/giù la potenza
+        float planeRoll = (_keyboard.IsKeyPressed(Key.D) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.A) ? 1f : 0f);
+        float flightPitch = Math.Clamp((_keyboard.IsKeyPressed(Key.S) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.W) ? 1f : 0f) - pad.MoveY, -1f, 1f);
+        float planeThrottle = Math.Clamp((_keyboard.IsKeyPressed(Key.Up) ? 1f : 0f) - (_keyboard.IsKeyPressed(Key.Down) ? 1f : 0f) + pad.Gas - pad.Brake, -1f, 1f);
+        planeRoll = Math.Clamp(planeRoll + pad.SteerX, -1f, 1f);
         steerIn = Math.Clamp(steerIn + pad.SteerX, -1f, 1f);
         throttleIn = Math.Clamp(throttleIn + pad.Gas - pad.Brake, -1f, 1f);
         slow |= pad.Slow && _onFoot; // (in auto la levetta poco inclinata sterza piano, non rallenta)
@@ -540,7 +539,7 @@ public sealed partial class Game : IDisposable
             if (_time >= _debug.Keys[i].At) { var key = _debug.Keys[i].Key; _debug.Keys.RemoveAt(i); HandleKey(key); }
         if (_debug.Moves.Count > 0 && _time > 0.5f)
             foreach (var (move, until) in _debug.Moves)
-                if (_time < until) { (moveX, moveY, flightPitch) = (move.X, move.Y, move.Y); break; }
+                if (_time < until) { (moveX, moveY, planeRoll, flightPitch) = (move.X, move.Y, move.X, -move.Y); break; }
         UpdateMouseCapture();
         if (_debug.MouseSteer.Count > 0 && _time > 0.5f)
             foreach (var (px, until) in _debug.MouseSteer)
@@ -554,7 +553,7 @@ public sealed partial class Game : IDisposable
             input = walk;
         if (_time > 0.5f)
             foreach (var (drive, until) in _debug.Drives)
-                if (_time < until) { (steerIn, throttleIn, taxiThrottle, flightThrottle) = (drive.X, drive.Y, drive.Y, drive.Y); break; }
+                if (_time < until) { (steerIn, throttleIn, planeThrottle) = (drive.X, drive.Y, drive.Y); break; }
         if (_time < _debug.PilotUntil && !_onFoot && _pilotedAircraft == null) steerIn = PilotSteer(); // test: si resta in corsia come un giocatore
         if (_debug.AircraftTest && _time > 0.3f)
         {
@@ -881,7 +880,7 @@ public sealed partial class Game : IDisposable
         }
         else if (_pilotedAircraft is { } aircraft)
         {
-            aircraft.Update(dt, steerIn, flightPitch, aircraft.Airborne ? flightThrottle : taxiThrottle,
+            aircraft.Update(dt, planeRoll, flightPitch, planeThrottle,
                 _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake, _world, BlockedByOwnCars);
         }
         else
@@ -1036,7 +1035,7 @@ public sealed partial class Game : IDisposable
         UpdateMap(dt);
         if (_engine != null) _engine.Horn = !_onFoot && _pilotedAircraft == null && (_keyboard.IsKeyPressed(Key.H) || pad.Horn); // clacson: H (solo in auto)
         if (_pilotedAircraft is { } engineAircraft)
-            _engine?.Update(dt, 0.22f + 0.72f * engineAircraft.Speed / 34f, flightThrottle, running: true);
+            _engine?.Update(dt, 0.22f + 0.45f * engineAircraft.Throttle + 0.3f * engineAircraft.Speed / Aircraft.MaxSpeed, engineAircraft.Throttle, running: true);
         else _engine?.Update(dt, _player.Rpm, _player.Throttle, running: _player.EngineOn, skid: _player.Skid);
 
         _day.Update(dt);
@@ -1057,7 +1056,7 @@ public sealed partial class Game : IDisposable
             string place = RoadNetwork.Current.SettlementAt(ActivePos.X, ActivePos.Z)?.Name
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
-                            + (_pilotedAircraft != null ? "  |  aereo: GIÙ accelera, SU frena (ripremi da fermo per la retro), A/D o SINISTRA/DESTRA rollio, W/S o SHIFT+GIÙ/SU beccheggio, E per scendere da fermo"
+                            + (_pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO freni, E per scendere da fermo"
                               : _onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
                             + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }
@@ -1234,7 +1233,7 @@ public sealed partial class Game : IDisposable
         _player.Collect(_opaque);
         foreach (var aircraft in _aircraft)
             if (aircraft == _pilotedAircraft || Vector2.Distance(new(aircraft.Position.X, aircraft.Position.Z), camFlat) < ViewRange + 5f)
-                aircraft.Collect(_opaque, _fading, aircraft == _pilotedAircraft, 0.1f + 0.9f * night);
+                aircraft.Collect(_opaque, night);
         if (_garage != null) CollectTurntable(_opaque);
         foreach (var car in _parked)
             if (Vector2.Distance(new Vector2(car.Position.X, car.Position.Z), camFlat) < ViewRange + 4f) car.Collect(_opaque);
