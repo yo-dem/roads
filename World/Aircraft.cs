@@ -7,7 +7,8 @@ namespace Roads.World;
 /// <summary>
 /// Un aereo a elica dell'aeroporto che si può pilotare: a terra rulla (sterzo col ruotino), in aria vola con un modello
 /// "da gioco" — la potenza dei motori è una leva che resta dove la si lascia, rollio e beccheggio si comandano, la virata
-/// viene dall'inclinazione delle ali. Sotto la velocità minima l'aereo perde quota e il muso cade (stallo). Toccando il
+/// viene dall'inclinazione delle ali. In aria l'orientamento è libero (un quaternione): giri della morte, avvitamenti,
+/// volo capovolto. Sotto la velocità minima l'aereo perde quota e il muso cade (stallo). Toccando il
 /// suolo troppo forte, troppo inclinati o col muso in giù l'atterraggio fallisce: l'aereo si ferma dov'è, in piano.
 /// Sistema del modello come <see cref="PlaneModel"/>: +Z il muso, +X la sinistra di chi siede dentro.
 /// </summary>
@@ -20,14 +21,18 @@ public sealed class Aircraft : IDisposable
     private const float Thrust = 15f;        // accelerazione a tutta potenza
     private const float Drag = Thrust / (MaxSpeed * MaxSpeed);
     private const float Gravity = 9.8f;
-    private const float MaxRoll = 1.25f, MaxPitch = 0.75f;
-    private const float Ceiling = 160f;      // quota massima sul mare
+    private const float RollRate = 2.7f;     // rad/s a comando pieno: un avvitamento completo in poco più di 2 s
+    private const float PitchRate = 1.5f;    // rad/s: un giro della morte a tutta velocità in circa 4 s
+    private const float Ceiling = 240f;      // quota massima sul mare: sopra ThinAir l'aria si fa sottile (meno spinta e portanza)
+    private const float ThinAir = 180f;
 
     public readonly bool Twin;
     public Vector3 Position;
-    public float Yaw;
+    public float Yaw;        // direzione del muso sul piano (in volo si ricava dall'orientamento)
     public float Pitch;      // positivo = muso in su
-    public float Roll;       // positivo = ala destra in giù
+    public float Roll;       // positivo = ala destra in giù (in volo: inclinazione delle ali sull'orizzonte, fino a ±π)
+    /// <summary>Orientamento completo (in volo comanda lui; a terra viene da Yaw/Pitch/Roll).</summary>
+    public Quaternion Attitude { get; private set; } = Quaternion.Identity;
     public float Speed;
     public float Throttle;   // leva della potenza, 0..1
     public bool Airborne { get; private set; }
@@ -42,7 +47,10 @@ public sealed class Aircraft : IDisposable
     private float _propAngle;
     private float _climb; // velocità verticale (per capire com'è il contatto col suolo)
 
-    public Vector3 Forward => new(MathF.Sin(Yaw) * MathF.Cos(Pitch), MathF.Sin(Pitch), MathF.Cos(Yaw) * MathF.Cos(Pitch));
+    public Vector3 Forward => Vector3.Transform(Vector3.UnitZ, Attitude);
+    /// <summary>Il "sopra" dell'aereo (verso il tettuccio): capovolti punta in giù.</summary>
+    public Vector3 Up => Vector3.Transform(Vector3.UnitY, Attitude);
+    private Vector3 Left => Vector3.Transform(Vector3.UnitX, Attitude);
     public Vector3 Velocity => Airborne ? (Forward * Speed) with { Y = _climb } : new Vector3(MathF.Sin(Yaw), 0f, MathF.Cos(Yaw)) * Speed;
 
     // Ingombro a terra (modello): mezza larghezza e mezza lunghezza della fusoliera, gondole dei motori del bimotore
@@ -70,7 +78,13 @@ public sealed class Aircraft : IDisposable
         glow.AddBox(new Vector3(-tipX, tipY, tipZ), new Vector3(0.08f, 0.06f, 0.1f), new Vector3(0.15f, 1f, 0.3f));
         _body = mb.Build(gl);
         _glow = glow.Build(gl);
+        SyncAttitude();
     }
+
+    /// <summary>A terra l'orientamento segue gli angoli (rullaggio, rotazione per il decollo).</summary>
+    private void SyncAttitude() =>
+        Attitude = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateRotationZ(Roll) * Matrix4x4.CreateRotationX(-Pitch)
+                                                       * Matrix4x4.CreateRotationY(Yaw));
 
     /// <summary>Mette l'aereo fermo a terra nel punto e nella direzione dati (test, partenza dalla pista).</summary>
     public void Place(Vector3 position, float yaw)
@@ -79,6 +93,7 @@ public sealed class Aircraft : IDisposable
         Yaw = yaw;
         Pitch = Roll = Speed = Throttle = _climb = 0f;
         Airborne = false;
+        SyncAttitude();
     }
 
     /// <summary>
@@ -96,6 +111,7 @@ public sealed class Aircraft : IDisposable
 
         if (!Airborne) Taxi(dt, roll, pitch, brake, world, blocked, ground);
         else Fly(dt, roll, pitch, world, ground);
+        if (!Airborne) SyncAttitude();
         Height = Position.Y - Floor(world, Position);
     }
 
@@ -124,6 +140,7 @@ public sealed class Aircraft : IDisposable
             Airborne = true;
             _climb = 0f;
             Position.Y = ground + 0.05f;
+            SyncAttitude();
             return;
         }
 
@@ -144,36 +161,56 @@ public sealed class Aircraft : IDisposable
     private void Fly(float dt, float roll, float pitch, WorldMap world, float ground)
     {
         Stalling = Speed < StallSpeed;
+        Vector3 f = Forward, up = Up, left = Left;
         float authority = Math.Clamp(Speed / 15f, 0.25f, 1f); // i comandi rispondono meno quando si va piano
-        // Rollio: col comando si inclina, lasciato torna piano in piano
-        if (MathF.Abs(roll) > 0.05f) Roll += roll * 1.7f * authority * dt;
-        else Roll = Noise.Lerp(Roll, 0f, Noise.Damp(0.9f, dt));
-        Roll = Math.Clamp(Roll, -MaxRoll, MaxRoll);
-        // Beccheggio; in virata stretta il muso tende a scendere, in stallo cade
-        Pitch += pitch * 0.85f * authority * dt;
-        Pitch -= (1f - MathF.Cos(Roll)) * 0.25f * dt;
-        if (Stalling) Pitch -= (StallSpeed - Speed) / StallSpeed * 0.9f * dt;
-        Pitch = Math.Clamp(Pitch, -MaxPitch, MaxPitch);
-        // La virata viene dall'inclinazione delle ali (ala destra in giù = si gira a destra, lo yaw cala)
-        Yaw -= Gravity * MathF.Tan(Roll) / MathF.Max(Speed, 10f) * 0.65f * dt;
+        // Quanto le ali reggono: piena portanza sopra la velocità minima, niente quando si è quasi fermi
+        float air = 1f - 0.85f * Noise.Smooth(ThinAir, Ceiling, Position.Y);
+        float lift = Noise.Smooth(StallSpeed * 0.55f, StallSpeed * 1.05f, Speed) * (0.4f + 0.6f * air);
+        float v = MathF.Max(Speed, 6f);
+
+        // Rollio libero (avvitamenti, volo capovolto); lasciato il comando con le ali quasi dritte, si raddrizza piano
+        float bank = MathF.Atan2(left.Y, up.Y);
+        float rollRate = roll * RollRate * authority;
+        if (MathF.Abs(roll) < 0.05f && up.Y > 0.3f && MathF.Abs(bank) < 0.6f) rollRate -= bank * 1.1f;
+
+        // Beccheggio libero: tenendo tirato si fa il giro della morte
+        float pitchRate = pitch * PitchRate * authority;
+
+        // La gravità di traverso fa virare (ala destra in giù: si gira a destra); quella lungo il "sopra" dell'aereo la
+        // reggono le ali, finché c'è velocità: in stallo il muso cade
+        float yawRate = -Gravity * left.Y / v * 1.05f * lift;
+        if (up.Y > 0.3f) pitchRate -= 0.7f * yawRate * left.Y / up.Y; // in virata le ali reggono di più: il muso non affonda
+        pitchRate -= (1f - lift) * Gravity * up.Y / v;
+        if (f.Y > 0.9f && Speed < 7f) pitchRate -= 1.2f; // in candela senza più velocità l'aereo si rovescia sul ventre
+
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, rollRate * dt)
+                 * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -pitchRate * dt)
+                 * Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRate * dt);
+        Attitude = Quaternion.Normalize(Quaternion.Concatenate(turn, Attitude));
+        f = Forward;
+        up = Up;
+        left = Left;
+        // Angoli per il pannello e la camera (la direzione si tiene quando il muso è quasi verticale)
+        if (new Vector2(f.X, f.Z).LengthSquared() > 0.02f) Yaw = MathF.Atan2(f.X, f.Z);
+        Pitch = MathF.Asin(Math.Clamp(f.Y, -1f, 1f));
+        Roll = MathF.Atan2(left.Y, up.Y);
 
         // Velocità: spinta, resistenza, e in salita si rallenta (in discesa si accelera)
-        Speed += (Throttle * Thrust - Drag * Speed * Speed - Gravity * MathF.Sin(Pitch) * 0.7f) * dt;
+        Speed += (Throttle * Thrust * air - Drag * Speed * Speed - Gravity * f.Y) * dt;
         Speed = MathF.Max(Speed, 2f);
-        // Quota: lungo il muso, meno portanza in virata, e sotto la velocità minima si scende
-        float sink = Stalling ? (StallSpeed - Speed) / StallSpeed * 7f : 0f;
-        _climb = Speed * MathF.Sin(Pitch) * MathF.Cos(Roll) - sink;
-        float flat = Speed * MathF.Cos(Pitch);
-        Position += new Vector3(MathF.Sin(Yaw) * flat, 0f, MathF.Cos(Yaw) * flat) * dt;
+        // Si va dove punta il muso; senza portanza si scende
+        float sink = (1f - lift) * 7f;
+        _climb = Speed * f.Y - sink;
+        Position += new Vector3(f.X, 0f, f.Z) * Speed * dt;
         Position.Y = MathF.Min(Position.Y + _climb * dt, Ceiling);
 
         float floor = Floor(world, Position);
         if (Position.Y > floor) return;
-        // Contatto col suolo: piano, ali dritte, discesa dolce = atterraggio
+        // Contatto col suolo: piano, ali dritte, non capovolti, discesa dolce = atterraggio
         Position.Y = floor;
         bool water = world.GroundHeight(Position) < Zone.WaterY;
         if (water) Crash("Ammaraggio");
-        else if (_climb < -4.5f || MathF.Abs(Roll) > 0.45f || Pitch < -0.25f) Crash("Atterraggio troppo duro");
+        else if (_climb < -4.5f || MathF.Abs(Roll) > 0.45f || Pitch < -0.25f || up.Y < 0.8f) Crash("Atterraggio troppo duro");
         Airborne = false;
         Pitch = Roll = _climb = 0f;
         if (water) Speed = 0f;
@@ -194,8 +231,7 @@ public sealed class Aircraft : IDisposable
     /// <summary>Il posto del pilota (mondo): da qui il personaggio salta giù.</summary>
     public Vector3 SeatPoint => ToWorld(new Vector3(0.2f, Twin ? 1.2f : 0.9f, Twin ? 1.4f : 0.4f));
 
-    private Matrix4x4 Model => Matrix4x4.CreateRotationZ(Roll) * Matrix4x4.CreateRotationX(-Pitch)
-                               * Matrix4x4.CreateRotationY(Yaw) * Matrix4x4.CreateTranslation(Position);
+    private Matrix4x4 Model => Matrix4x4.CreateFromQuaternion(Attitude) * Matrix4x4.CreateTranslation(Position);
 
     private Vector3 ToWorld(Vector3 local) => Vector3.Transform(local, Model);
 

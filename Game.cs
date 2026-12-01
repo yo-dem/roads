@@ -882,6 +882,8 @@ public sealed partial class Game : IDisposable
         {
             aircraft.Update(dt, planeRoll, flightPitch, planeThrottle,
                 _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake, _world, BlockedByOwnCars);
+            if (_debug.Shots.Count > 0 && (int)(_time * 2f) != (int)((_time - dt) * 2f)) // test: lo stato del volo ogni mezzo secondo
+                Console.WriteLine($"  t={_time:F1} quota={aircraft.Height:F1} v={aircraft.Speed:F1} becc={aircraft.Pitch * 57.3f:F0} roll={aircraft.Roll * 57.3f:F0} su={aircraft.Up.Y:F2} {(aircraft.Airborne ? "in volo" : "a terra")}");
         }
         else
         {
@@ -998,8 +1000,10 @@ public sealed partial class Game : IDisposable
         _camera.ChaseExtra = _pilotedAircraft != null ? 6f : 0f;
         // In treno la visuale è dentro la carrozza (la decide RideTrain); altrimenti quella normale
         if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
+        else if (_pilotedAircraft is { } piloted && !_farView) FlightCamera(dt, piloted); // vedi Game.Aircraft.cs
         else if (!_onTrain)
         {
+            _flightCam = false;
             _camera.Unfix();
             // Come in GTA la camera, se il mouse è fermo, torna piano alle spalle di chi corre in avanti o di lato; quando
             // invece indietreggia verso la camera non gira: arretra con lui, che resta di spalle
@@ -1453,13 +1457,15 @@ public sealed partial class Game : IDisposable
     {
         if (_farFog == far) return;
         _farFog = far;
-        _lit.SetFloat("uFogNear", far ? ViewRange * 0.7f : _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 34f : 14f));
+        _lit.SetFloat("uFogNear", far ? ViewRange * 0.7f : _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 34f + FlightLift * 0.6f : 14f));
         _lit.SetFloat("uFogFar", far ? 900f : ViewRange);
         _lit.SetFloat("uFogMax", far ? 0.8f : 1f);
     }
 
     /// <summary>Oltre questa distanza dalla camera la nebbia copre tutto (è la stessa uFogFar dello shader).</summary>
-    private float ViewRange => _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 100f : 55f);
+    private float ViewRange => _camera.EffectiveDistance + (_pilotedAircraft?.Airborne == true ? 100f + FlightLift : 55f);
+    /// <summary>In volo alto si vede più lontano: guardando in giù in picchiata il suolo dev'essere oltre la nebbia.</summary>
+    private float FlightLift => _pilotedAircraft is { Airborne: true } a ? MathF.Min(a.Height, 150f) : 0f;
 
     /// <summary>Metà diagonale del riquadro delle ombre (56 x 56) più lo spazio per le ombre lunghe.</summary>
     private const float ShadowReach = 48f;

@@ -95,6 +95,47 @@ public sealed partial class Game
         }
     }
 
+    // Visuale di volo: la direzione e il "sopra" seguiti dalla camera, morbidi
+    private Vector3 _flightCamDir, _flightCamUp;
+    private bool _flightCam;
+
+    /// <summary>
+    /// Alle spalle dell'aereo lungo il suo muso, anche quando sale in verticale o è capovolto: nei giri della morte la
+    /// camera gira con lui. In volo normale il "sopra" dello schermo resta il cielo (il mondo non ruota negli avvitamenti);
+    /// solo col muso molto in su o in giù segue il tettuccio, così la visuale non si capovolge di colpo.
+    /// </summary>
+    private void FlightCamera(float dt, Aircraft a)
+    {
+        if (!_flightCam)
+        {
+            _flightCam = true;
+            var look = _camera.LookAt - _camera.Position;
+            _flightCamDir = look.LengthSquared() > 1e-4f ? Vector3.Normalize(look) : a.Forward;
+            _flightCamUp = Vector3.UnitY;
+        }
+        _flightCamDir = Vector3.Normalize(Vector3.Lerp(_flightCamDir, a.Forward, Noise.Damp(3.2f, dt)));
+        _flightCamUp = Vector3.Normalize(Vector3.Lerp(_flightCamUp, a.Up, Noise.Damp(3f, dt)));
+        Vector3 dir = _flightCamDir;
+        float steep = Noise.Smooth(0.55f, 0.9f, MathF.Abs(dir.Y));
+        Vector3 up = Vector3.Lerp(Vector3.UnitY, _flightCamUp, steep);
+        up -= Vector3.Dot(up, dir) * dir;
+        if (up.LengthSquared() < 1e-4f) up = _flightCamUp - Vector3.Dot(_flightCamUp, dir) * dir;
+        up = Vector3.Normalize(up);
+
+        Vector3 pivot = a.Position + a.Up * 0.6f;
+        Vector3 eye = pivot - dir * 12.5f + up * 2.8f;
+        Vector3 target = pivot + dir * 4f + up * 0.6f;
+        // Mai sotto terra, e nei muri (hangar) la camera si accosta all'aereo come dietro l'auto
+        Vector3 toEye = eye - pivot;
+        float len = toEye.Length();
+        if (len > 0.01f && FreeAlong(pivot, toEye / len, len) is { } free)
+            eye = pivot + toEye / len * MathF.Max(free, MathF.Min(len, 3f));
+        eye.Y = MathF.Max(eye.Y, MathF.Max(_world.GroundHeight(eye), Zone.WaterY) + 0.4f);
+        _camera.Fix(eye, target, up);
+        _camera.Floor = _camFloor = float.MinValue;
+        _cameraInside = _world.InsideSolid(eye, 0.15f);
+    }
+
     /// <summary>Test (--volo-test): un aereo all'inizio della prima pista, col muso lungo la pista, e il personaggio a piedi accanto.</summary>
     private void StartAircraftTest()
     {

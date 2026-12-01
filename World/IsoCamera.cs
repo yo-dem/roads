@@ -70,11 +70,15 @@ public sealed class IsoCamera
     private Vector3? _eye;
 
     /// <summary>Visuale fissa: la camera sta in <paramref name="eye"/> e guarda <paramref name="look"/>.</summary>
-    public void Fix(Vector3 eye, Vector3 look)
+    public void Fix(Vector3 eye, Vector3 look, Vector3? up = null)
     {
         _eye = eye;
         Target = look;
+        Up = up ?? Vector3.UnitY;
     }
+
+    /// <summary>Il "sopra" dello schermo nella visuale fissa (in aereo, nei giri della morte, segue l'aereo).</summary>
+    public Vector3 Up { get; private set; } = Vector3.UnitY;
 
     /// <summary>Si torna alla visuale normale: riparte dalla direzione in cui si guardava, senza scatti.</summary>
     public void Unfix()
@@ -83,6 +87,7 @@ public sealed class IsoCamera
         Vector3 d = eye - Target;
         _chaseYaw = Yaw = MathF.Atan2(d.X, d.Z);
         _eye = null;
+        Up = Vector3.UnitY;
     }
 
     public bool Fixed => _eye != null;
@@ -208,5 +213,5 @@ public sealed class IsoCamera
         Yaw += Noise.WrapAngle(heading + MathF.PI - Yaw) * Noise.Damp(0.7f * rate, dt);
     }
 
-    public Matrix4x4 View => Matrix4x4.CreateLookAt(Position, LookAt, Vector3.UnitY);
+    public Matrix4x4 View => Matrix4x4.CreateLookAt(Position, LookAt, Up);
 }
