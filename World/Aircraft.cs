@@ -15,11 +15,18 @@ namespace Roads.World;
 public sealed class Aircraft : IDisposable
 {
     // Velocità in unità al secondo (una unità ≈ due metri)
-    public const float MaxSpeed = 34f;       // in piano a tutta potenza
-    public const float RotateSpeed = 13f;    // da qui si può staccare il muso da terra
-    public const float StallSpeed = 11f;     // sotto, in aria, l'aereo non si regge
-    private const float Thrust = 15f;        // accelerazione a tutta potenza
+    public const float MaxSpeed = 38f;       // in piano a tutta potenza (≈ 270 km/h)
+    public const float RotateSpeed = 16.5f;  // da qui si può staccare il muso da terra (≈ 120 km/h)
+    public const float StallSpeed = 12.5f;   // sotto, in aria, l'aereo non si regge (≈ 90 km/h)
+    // Spinta come accelerazione a tutta potenza: da fermi alla velocità di decollo servono 8-9 secondi e una buona
+    // parte della pista, come per un piccolo aereo vero (prima era quasi un'auto da corsa)
+    private const float Thrust = 2.9f;
     private const float Drag = Thrust / (MaxSpeed * MaxSpeed);
+    // Resistenza indotta (quella delle ali che reggono l'aereo): forte quando si vola piano, così in avvicinamento a
+    // motore ridotto l'aereo non accelera da solo in discesa
+    private const float InducedDrag = 200f;
+    private const float Rolling = 0.3f;      // attrito delle ruote
+    private const float Brakes = 2.6f;       // freni: da 120 km/h a fermi in circa 6 secondi, senza inchiodare
     private const float Gravity = 9.8f;
     private const float RollRate = 2.7f;     // rad/s a comando pieno: un avvitamento completo in poco più di 2 s
     private const float PitchRate = 1.5f;    // rad/s: un giro della morte a tutta velocità in circa 4 s
@@ -109,6 +116,16 @@ public sealed class Aircraft : IDisposable
         SyncAttitude();
     }
 
+    /// <summary>
+    /// La potenza che serve per volare a <paramref name="speed"/> lungo una traiettoria inclinata di
+    /// <paramref name="gamma"/> (radianti, positivo in salita), a quote normali: per il pilota automatico.
+    /// </summary>
+    public static float ThrottleFor(float speed, float gamma)
+    {
+        float v = MathF.Max(speed, 6f);
+        return (Drag * speed * speed + InducedDrag / (v * v) + Gravity * MathF.Sin(gamma)) / Thrust;
+    }
+
     /// <summary>Mette l'aereo in volo livellato nel punto, nella direzione e alla velocità dati (test).</summary>
     public void PlaceInFlight(Vector3 position, float yaw, float speed)
     {
@@ -159,8 +176,8 @@ public sealed class Aircraft : IDisposable
     {
         Roll = Noise.Lerp(Roll, 0f, Noise.Damp(6f, dt));
         // Spinta, attrito delle ruote, freni
-        float accel = Throttle * Thrust - Drag * Speed * Speed - 0.35f * MathF.Sign(Speed);
-        if (brake) accel -= 9f * MathF.Sign(Speed);
+        float accel = Throttle * Thrust - Drag * Speed * Speed - Rolling * MathF.Sign(Speed);
+        if (brake) accel -= Brakes * MathF.Sign(Speed);
         float before = Speed;
         Speed += accel * dt;
         if (Throttle < 0.02f && MathF.Sign(Speed) != MathF.Sign(before)) Speed = 0f; // da fermo non si va indietro
@@ -222,6 +239,18 @@ public sealed class Aircraft : IDisposable
         if (up.Y > 0.3f) pitchRate -= 0.7f * yawRate * left.Y / up.Y; // in virata le ali reggono di più: il muso non affonda
         pitchRate -= (1f - lift) * Gravity * up.Y / v;
         if (f.Y > 0.9f && Speed < 7f) pitchRate -= 1.2f; // in candela senza più velocità l'aereo si rovescia sul ventre
+        // Stabilità in velocità, come negli aerei veri: avvicinandosi allo stallo il muso cala da solo verso terra (si
+        // riprende velocità invece di cadere); tirando si vince solo finché c'è margine. In cima a un giro della
+        // morte, capovolti, la stessa spinta aiuta a chiuderlo
+        pitchRate -= 0.22f * MathF.Max(0f, StallSpeed * 1.25f - Speed) * up.Y;
+        // Lasciato il comando, dritti e senza assetti estremi, l'aereo si porta sulla salita (o discesa) che la potenza
+        // regge alla velocità che ha: non resta impennato a perdere velocità né in picchiata verso terra
+        if (MathF.Abs(pitch) < 0.05f && up.Y > 0.5f && MathF.Abs(f.Y) < 0.6f)
+        {
+            float spare = Throttle * Thrust * air - Drag * Speed * Speed - InducedDrag * lift / (v * v);
+            float trim = Math.Clamp(spare / Gravity + 0.03f * (Speed - RotateSpeed - 2f), -0.12f, 0.15f);
+            pitchRate += (trim - MathF.Asin(f.Y)) * 0.9f;
+        }
 
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, rollRate * dt)
                  * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -pitchRate * dt)
@@ -236,7 +265,7 @@ public sealed class Aircraft : IDisposable
         Roll = MathF.Atan2(left.Y, up.Y);
 
         // Velocità: spinta, resistenza, e in salita si rallenta (in discesa si accelera)
-        Speed += (Throttle * Thrust * air - Drag * Speed * Speed - Gravity * f.Y) * dt;
+        Speed += (Throttle * Thrust * air - Drag * Speed * Speed - InducedDrag * lift / (v * v) - Gravity * f.Y) * dt;
         Speed = MathF.Max(Speed, 2f);
         // Si va dove punta il muso; senza portanza si scende
         float sink = (1f - lift) * 7f;

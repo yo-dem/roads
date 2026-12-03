@@ -119,7 +119,7 @@ public sealed class LandingAutopilot
         // Sull'asse si punta a un punto più avanti (lontano da lontano, vicino in corto finale): ci si converge morbidi
         Vector2 aim = Phase == Stage.ToFix ? fix : _touch + _dir * (s + Math.Clamp(-s * 0.45f, 30f, 75f));
         float headingErr = HeadingError(a, aim);
-        float maxBank = Phase == Stage.Flare ? 0.12f : height < 6f && Phase == Stage.Final ? 0.25f : 0.6f;
+        float maxBank = Phase == Stage.Flare ? 0.12f : height < 6f && Phase == Stage.Final ? 0.25f : height < 10f ? 0.5f : 0.72f;
         float bank = Math.Clamp(-headingErr * 1.4f, -maxBank, maxBank);       // errore negativo: si gira a destra
         float roll = Math.Clamp(Noise.WrapAngle(bank - a.Roll) * 2.5f, -1f, 1f);
 
@@ -137,11 +137,11 @@ public sealed class LandingAutopilot
         float speed = Phase switch
         {
             Stage.ToFix => 19f,
-            Stage.Final => Noise.Lerp(14.5f, 17f, Math.Clamp(-s / 120f, 0f, 1f)),
+            Stage.Final => Noise.Lerp(16.5f, 18f, Math.Clamp(-s / 120f, 0f, 1f)),
             _ => 0f,
         };
         float throttle = speed <= 0f ? 0f
-            : Math.Clamp(speed * speed / (Aircraft.MaxSpeed * Aircraft.MaxSpeed) + 9.8f * gamma / 15f + 0.15f * (speed - a.Speed), 0f, 1f);
+            : Math.Clamp(Aircraft.ThrottleFor(speed, gamma) + 0.25f * (speed - a.Speed), 0f, 1f);
         return (roll, pitch, Math.Clamp((throttle - a.Throttle) * 5f, -1f, 1f));
     }
 
