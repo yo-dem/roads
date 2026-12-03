@@ -249,9 +249,8 @@ public sealed partial class Game
     private bool _flightCam;
 
     /// <summary>
-    /// Alle spalle dell'aereo lungo il suo muso, anche quando sale in verticale o è capovolto: nei giri della morte la
-    /// camera gira con lui. In volo normale il "sopra" dello schermo resta il cielo (il mondo non ruota negli avvitamenti);
-    /// solo col muso molto in su o in giù segue il tettuccio, così la visuale non si capovolge di colpo.
+    /// Alle spalle dell'aereo lungo il suo muso, solidale con lui: nei giri della morte, negli avvitamenti e in volo
+    /// capovolto l'aereo resta fermo sullo schermo e ruota il mondo attorno.
     /// </summary>
     private void FlightCamera(float dt, Aircraft a)
     {
@@ -265,8 +264,8 @@ public sealed partial class Game
         _flightCamDir = Vector3.Normalize(Vector3.Lerp(_flightCamDir, a.Forward, Noise.Damp(3.2f, dt)));
         _flightCamUp = Vector3.Normalize(Vector3.Lerp(_flightCamUp, a.Up, Noise.Damp(3f, dt)));
         Vector3 dir = _flightCamDir;
-        float steep = Noise.Smooth(0.55f, 0.9f, MathF.Abs(dir.Y));
-        Vector3 up = Vector3.Lerp(Vector3.UnitY, _flightCamUp, steep);
+        // La camera è solidale con l'aereo: il suo "sopra" è sempre il tettuccio, è il mondo che ruota
+        Vector3 up = _flightCamUp;
         up -= Vector3.Dot(up, dir) * dir;
         if (up.LengthSquared() < 1e-4f) up = _flightCamUp - Vector3.Dot(_flightCamUp, dir) * dir;
         up = Vector3.Normalize(up);
