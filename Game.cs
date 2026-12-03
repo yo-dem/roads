@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using Roads.Audio;
 using Roads.Characters;
 using Roads.Rendering;
@@ -60,6 +60,8 @@ public sealed class DebugOptions
     public bool AtAirport;         // l'auto parte davanti al cancello dell'aeroporto (test)
     public bool AirportOnFoot;      // parte a piedi nel punto scelto (test)
     public bool AircraftTest;      // parte accanto a un aereo sulla pista (test)
+    public Vector4? AutopilotTest; // in volo in quel punto dell'aeroporto (x, z, quota, direzione in gradi da +X) col pilota automatico
+    public bool AutopilotHold;     // (test) spazio tenuto premuto
     public bool BaggageTest;       // parte accanto al trenino dei bagagli (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
     public Vector3? LookAt;        // con --far, punto locale dell'aeroporto e altezza dal suolo (test)
@@ -561,6 +563,11 @@ public sealed partial class Game : IDisposable
             _debug.AircraftTest = false;
             StartAircraftTest();
         }
+        if (_debug.AutopilotTest is { } apTest && _time > 0.3f)
+        {
+            _debug.AutopilotTest = null;
+            StartAutopilotTest(apTest);
+        }
         if (_debug.BaggageTest && _time > 0.3f)
         {
             _debug.BaggageTest = false;
@@ -888,10 +895,14 @@ public sealed partial class Game : IDisposable
         else if (_onBaggage) UpdateBaggage(dt, steerIn, throttleIn, _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake); // vedi Game.Baggage.cs
         else if (_pilotedAircraft is { } aircraft)
         {
-            aircraft.Update(dt, planeRoll, flightPitch, planeThrottle,
-                _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake, _world, BlockedByOwnCars);
+            // Spazio tenuto: in volo il pilota automatico porta a terra (vedi Game.Aircraft.cs); a terra frena
+            bool space = _keyboard.IsKeyPressed(Key.Space) || pad.Handbrake || _debug.AutopilotHold;
+            if (LandingAssist(aircraft, space) is { } auto) (planeRoll, flightPitch, planeThrottle) = auto;
+            aircraft.Update(dt, planeRoll, flightPitch, planeThrottle, space, _world, BlockedByOwnCars);
             if (_debug.Shots.Count > 0 && (int)(_time * 2f) != (int)((_time - dt) * 2f)) // test: lo stato del volo ogni mezzo secondo
-                Console.WriteLine($"  t={_time:F1} quota={aircraft.Height:F1} v={aircraft.Speed:F1} becc={aircraft.Pitch * 57.3f:F0} roll={aircraft.Roll * 57.3f:F0} su={aircraft.Up.Y:F2} {(aircraft.Airborne ? "in volo" : "a terra")}");
+                Console.WriteLine($"  t={_time:F1} quota={aircraft.Height:F1} v={aircraft.Speed:F1} becc={aircraft.Pitch * 57.3f:F0} roll={aircraft.Roll * 57.3f:F0} su={aircraft.Up.Y:F2} {(aircraft.Airborne ? "in volo" : "a terra")}"
+                    + (Airport.Current is { } apt ? $" locale={apt.Local(new Vector2(aircraft.Position.X, aircraft.Position.Z)):F0} pista={Airport.OnRunway(apt.Local(new Vector2(aircraft.Position.X, aircraft.Position.Z)))}" : "")
+                    + (_autopilot is { } ap ? $" [{ap.Phase}]" : ""));
             if (aircraft.Crashed != null) StartWreck(aircraft);
         }
         else
@@ -1073,7 +1084,7 @@ public sealed partial class Game : IDisposable
                            ?? (here != null ? GameMap.DistrictName(GameMap.Current.At(here.X, here.Z)) : "...");
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
                             + (_onBaggage ? "  |  trenino dei bagagli: W/S o FRECCE avanti e indietro, A/D sterzo, SPAZIO freno, E per scendere da fermo"
-                              : _pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO freni, E per scendere da fermo"
+                              : _pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO tenuto: in volo pilota automatico di atterraggio, a terra freni, E per scendere da fermo"
                               : _onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
                             + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }

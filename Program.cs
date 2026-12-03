@@ -54,6 +54,8 @@ public static class Program
     ///   --aeroporto-punto x,z     l'auto parte in quel punto dell'aeroporto (x lungo le piste, z verso le piste; il cancello è a 23,-69)
     ///   --aeroporto-piede x,z     il personaggio parte a piedi in quel punto dell'aeroporto
     ///   --volo-test               il personaggio parte accanto a un aereo all'inizio della pista
+    ///   --autopilota x,z,q,gradi  in volo sopra quel punto (coordinate dell'aeroporto), a quota q, muso a quei gradi da +X,
+    ///                             tenendo premuto spazio (pilota automatico di atterraggio)
     ///   --cartello                l'auto parte davanti al palo dei cartelli più vicino, rivolta verso di lui
     ///   --siedi                   appena a piedi il personaggio si siede sulla seduta più vicina (con --enter)
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
@@ -202,6 +204,12 @@ public static class Program
                 case "--volo-test":
                     d.AircraftTest = true;
                     break;
+                case "--autopilota" when i + 1 < args.Length:
+                {
+                    var apv = args[++i].Split(',').Select(t => float.Parse(t, inv)).ToArray();
+                    d.AutopilotTest = new Vector4(apv[0], apv[1], apv[2], apv[3]);
+                    break;
+                }
                 case "--cartello":
                     d.AtSign = true;
                     break;

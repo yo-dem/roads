@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using Roads.Characters;
 using Roads.World;
 using Silk.NET.Maths;
@@ -216,6 +216,7 @@ public sealed partial class Game
     private void EnterAircraft(Aircraft aircraft)
     {
         _pilotedAircraft = aircraft;
+        _autopilot = null;
         _kid.Hide();
         _kid.StandStill();
         _onFoot = false;
@@ -307,6 +308,42 @@ public sealed partial class Game
         Console.WriteLine($"Test: accanto a un aereo sulla pista di {ap.Name}");
     }
 
+    // Pilota automatico di atterraggio: c'è finché si tiene spazio (inserito in volo); lasciato, i comandi tornano al pilota
+    private LandingAutopilot? _autopilot;
+
+    /// <summary>
+    /// Con spazio tenuto, in volo (o a terra dopo un atterraggio del pilota automatico), i comandi del pilota
+    /// automatico al posto di quelli del giocatore; null se pilota il giocatore.
+    /// </summary>
+    private (float Roll, float Pitch, float Throttle)? LandingAssist(Aircraft a, bool held)
+    {
+        if (!held || Airport.Current is not { } ap || (_autopilot == null && !a.Airborne) || (_autopilot != null && !a.Airborne && a.Speed < 0.2f))
+        {
+            if (_autopilot != null && !held) Console.WriteLine("Pilota automatico disinserito");
+            if (!held) _autopilot = null;
+            return null;
+        }
+        _autopilot ??= LandingAutopilot.Engage(a, ap);
+        return _autopilot.Steer(a, _world);
+    }
+
+    /// <summary>Test (--autopilota): un aereo in volo sopra quel punto dell'aeroporto, ai comandi, con spazio tenuto.</summary>
+    private void StartAutopilotTest(Vector4 at)
+    {
+        if (Airport.Current is not { } ap || _aircraft.Count == 0)
+        {
+            Console.WriteLine("Test del pilota automatico: nessun aereo su questa mappa");
+            return;
+        }
+        var plane = _aircraft.FirstOrDefault(a => !a.Twin) ?? _aircraft[0];
+        Vector2 p = ap.World(new Vector2(at.X, at.Y));
+        plane.PlaceInFlight(new Vector3(p.X, ap.BaseY + at.Z, p.Y), MathF.PI / 2f - at.W * MathF.PI / 180f + ap.Yaw, 20f);
+        _kid.Appear(plane.Position, plane.Yaw);
+        EnterAircraft(plane);
+        _debug.AutopilotHold = true;
+        Console.WriteLine($"Test: in volo a quota {at.Z:F0} sopra {at.X:F0},{at.Y:F0} di {ap.Name}");
+    }
+
     /// <summary>
     /// In alto a destra, al posto della vita dell'auto: leva della potenza, velocità, quota e un piccolo orizzonte
     /// artificiale; sotto, gli avvisi (stallo, atterraggio fallito).
@@ -350,5 +387,15 @@ public sealed partial class Game
                      : !a.Airborne && a.Stalling ? "TROPPO LENTO PER DECOLLARE" : null;
         if (warn != null && blink)
             _hud.Text(warn, new Vector2(min.X + 10f * k, bottom.Y + 8f * k), 13f * k, new Vector4(1f, 0.3f, 0.25f, 1f));
+        // Pilota automatico inserito: riquadro ciano sotto il pannello (sotto l'eventuale avviso), con la fase
+        if (_autopilot != null)
+        {
+            var top = new Vector2(min.X, bottom.Y + (warn != null ? 28f : 6f) * k);
+            var cyan = new Vector4(0.35f, 0.9f, 1f, 1f);
+            Box(top, top + new Vector2(W, 44f) * k, Ink with { W = 0.55f });
+            Box(top, top + new Vector2(4f, 44f) * k, cyan);
+            _hud.Text("PILOTA AUTOMATICO", top + new Vector2(14f, 6f) * k, 13f * k, cyan);
+            _hud.Text(_autopilot.Status, top + new Vector2(14f, 24f) * k, 13f * k, White);
+        }
     }
 }

@@ -109,6 +109,15 @@ public sealed class Aircraft : IDisposable
         SyncAttitude();
     }
 
+    /// <summary>Mette l'aereo in volo livellato nel punto, nella direzione e alla velocità dati (test).</summary>
+    public void PlaceInFlight(Vector3 position, float yaw, float speed)
+    {
+        Place(position, yaw);
+        Speed = speed;
+        Throttle = 0.45f;
+        Airborne = true;
+    }
+
     /// <summary>Dopo lo schianto: di nuovo intero, fermo al suo posto nell'hangar o sul piazzale.</summary>
     public void Respawn()
     {
