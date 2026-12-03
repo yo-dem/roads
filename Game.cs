@@ -1466,7 +1466,7 @@ public sealed partial class Game : IDisposable
         Mark("scena: personaggio e mappa");
         if (_garage == null) DrawCompass(size);
         if (_pilotedAircraft is { } aircraftHud) DrawAircraftHud(size, aircraftHud);
-        else if (_garage == null && !_onBaggage) DrawCarHealth(size);
+        else if (_garage == null && !_onBaggage && !_onFoot && !_onTrain) DrawCarHealth(size); // solo in auto
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
