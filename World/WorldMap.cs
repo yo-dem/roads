@@ -267,6 +267,23 @@ public sealed class WorldMap : IDisposable
 
     /// <summary>Il terreno o, se c'è, la cima della roccia o del cespuglio in quel punto (per la camera bassa a piedi).</summary>
     /// <summary>Il posto a sedere libero più vicino a <paramref name="p"/> entro <paramref name="reach"/> (null se nessuno).</summary>
+    /// <summary>La porta d'ingresso più vicina (entro <paramref name="reach"/>, alla stessa quota), se c'è.</summary>
+    public HouseDoor? NearestDoor(Vector3 p, float reach, bool anyHeight = false)
+    {
+        HouseDoor? best = null;
+        float bestD = reach;
+        foreach (var zone in _zones.Values)
+        {
+            if (CellDistance(zone.X, zone.Z, p) > reach + 2f) continue;
+            foreach (var door in zone.Doors)
+            {
+                float d = Vector2.Distance(new Vector2(door.Pos.X, door.Pos.Z), new Vector2(p.X, p.Z));
+                if (d < bestD && (anyHeight || MathF.Abs(door.Pos.Y - p.Y) < 0.8f)) { bestD = d; best = door; }
+            }
+        }
+        return best;
+    }
+
     public (Vector3 Pos, float Yaw)? NearestSeat(Vector3 p, float reach)
     {
         (Vector3, float)? best = null;

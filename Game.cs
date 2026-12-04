@@ -62,6 +62,7 @@ public sealed class DebugOptions
     public bool AircraftTest;      // parte accanto a un aereo sulla pista (test)
     public Vector4? AutopilotTest; // in volo in quel punto dell'aeroporto (x, z, quota, direzione in gradi da +X) col pilota automatico
     public bool AutopilotHold;     // (test) spazio tenuto premuto
+    public bool HouseTest;         // (test) a piedi dentro la casa con la porta più vicina
     public bool BaggageTest;       // parte accanto al trenino dei bagagli (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
     public Vector3? LookAt;        // con --far, punto locale dell'aeroporto e altezza dal suolo (test)
@@ -568,6 +569,14 @@ public sealed partial class Game : IDisposable
             _debug.AutopilotTest = null;
             StartAutopilotTest(apTest);
         }
+        if (_debug.HouseTest && _time > 1f && _world.NearestDoor(ActivePos, 250f, anyHeight: true) is { } testDoor)
+        {
+            _debug.HouseTest = false;
+            _onFoot = true;
+            _player.EngineOn = false;
+            _kid.Appear(testDoor.Pos, testDoor.Yaw + MathF.PI);
+            EnterHouse(testDoor);
+        }
         if (_debug.BaggageTest && _time > 0.3f)
         {
             _debug.BaggageTest = false;
@@ -847,13 +856,14 @@ public sealed partial class Game : IDisposable
             // A piedi come in GTA 5: WASD o frecce (levetta sinistra) rispetto alla visuale, e il personaggio si volta
             // sempre da solo dove va: con indietro si gira e corre verso la camera, non indietreggia mai. Shift (✕) corre,
             // Ctrl (levetta appena inclinata) va piano. Il mouse (levetta destra) gira la visuale attorno a lui.
-            if (_onTrain) input = Vector3.Zero; // a bordo cammina RideTrain
+            if (_onTrain || _house != null) input = Vector3.Zero; // a bordo cammina RideTrain, in casa UpdateHouse
             else if (input == Vector3.Zero)
                 input = _camera.Right * moveX + _camera.Forward * moveY;
-            if (!_onTrain && jumpPressed) _kid.Jump();
+            if (!_onTrain && _house == null && jumpPressed) _kid.Jump();
             _player.Handbrake = false;
             _player.Update(dt, Vector2.Zero, false, _world, _particles);
-            if (_kid.Seated)
+            if (_house != null) { } // in casa: vedi UpdateHouse
+            else if (_kid.Seated)
             {
                 // Seduti: si resta fermi; muovendosi ci si alza
                 _kid.SitTick(dt);
@@ -963,8 +973,10 @@ public sealed partial class Game : IDisposable
                     CrashSound(new Vector2(at.X, at.Z), strength);
                 }
             if (_onTrain) RideTrain(dt, moveX, moveY, sprint, slow, jumpPressed);
-            else if (_onFoot && !_boarding) _trains.PushOut(ref _kid.Position, Villager.Radius);
+            else if (_onFoot && !_boarding && _house == null) _trains.PushOut(ref _kid.Position, Villager.Radius);
         }
+        if (_house != null) UpdateHouse(dt, moveX, moveY, sprint, slow, jumpPressed); // in casa: vedi Game.House.cs
+        UpdateFade(dt);
         Mark("guida");
 
         // Il muso del treno in corsa prende l'auto: la sbalza via; poi, se gli è rimasta addosso, va di lato
@@ -990,7 +1002,7 @@ public sealed partial class Game : IDisposable
         // I passanti non attraversano le auto del giocatore; le auto del traffico si fermano per loro
         _peds?.Update(dt, _world, _particles, ActivePos, BlockedByOwnCars, driver: InCar ? _player : null, makeWay: _traffic?.MakeWay);
         _traffic?.Update(dt, _time, _world, _owned,
-                         _onFoot && !_onTrain && !_kid.Hidden ? _kid.Position : null, ActivePos, _peds?.Positions);
+                         _onFoot && !_onTrain && _house == null && !_kid.Hidden ? _kid.Position : null, ActivePos, _peds?.Positions);
         Mark("traffico+passanti");
         Zone? spawned = _world.Update(dt, ActivePos);
         Mark("territorio");
@@ -1012,7 +1024,7 @@ public sealed partial class Game : IDisposable
         // In derapata la camera da dietro segue la direzione di marcia, così si vede l'auto di traverso
         // A piedi la visuale da dietro segue il personaggio come se fosse una mini auto
         // In treno la camera sta dietro la carrozza, larga come dietro l'auto (walk: false)
-        _fov = Noise.Lerp(_fov, _garage != null ? SeatFov : !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
+        _fov = Noise.Lerp(_fov, _garage != null ? SeatFov : _house != null ? CabinFov : !_onTrain || _farView ? FieldOfView : _seat >= 0 || _driving ? SeatFov : CabinFov, Noise.Damp(6f, dt));
         // In treno, dall'alto, la camera si allontana (di più quanto più si va forte): si vede il convoglio intero
         float zoomTo = _onTrain && _farView && _trains != null ? 6f + MathF.Min(MathF.Abs(_trains.RideView.Speed) * 0.7f, 10f) : 0f;
         _trainZoom = Noise.Lerp(_trainZoom, zoomTo, Noise.Damp(1.5f, dt));
@@ -1022,6 +1034,7 @@ public sealed partial class Game : IDisposable
         if (_garage != null) GarageCamera(dt); // nel garage: visuale fissa sulla pedana (vedi Game.Garage.cs)
         else if (_pilotedAircraft is { } piloted && !_farView) FlightCamera(dt, piloted); // vedi Game.Aircraft.cs
         else if (_wreck != null && !_farView) WreckCamera(dt);
+        else if (_house != null) { } // in casa la camera la mette UpdateHouse
         else if (!_onTrain)
         {
             _flightCam = false;
@@ -1085,7 +1098,7 @@ public sealed partial class Game : IDisposable
             _window.Title = $"Roads  |  {_day.Clock}  |  {place}{near}  |  territorio esplorato: {_world.Count}"
                             + (_onBaggage ? "  |  trenino dei bagagli: W/S o FRECCE avanti e indietro, A/D sterzo, SPAZIO freno, E per scendere da fermo"
                               : _pilotedAircraft != null ? "  |  aereo: FRECCIA SU/GIÙ potenza, A/D rollio (a terra sterza), W/S beccheggio (S muso su), SPAZIO tenuto: in volo pilota automatico di atterraggio, a terra freni, E per scendere da fermo"
-                              : _onTrain ? TrainStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
+                              : _onTrain ? TrainStatus() : _house != null ? HouseStatus() : _onFoot ? "  |  a piedi" + BoardHint() : "")
                             + (_player.Headlights ? "  |  fari accesi" : "") + (_player.NeedsService ? "  |  auto da riparare" : _player.Wear > 0f ? "  |  auto danneggiata" : "") + GarageHint() + $"  |  {perf}";
         }
     }
@@ -1131,7 +1144,7 @@ public sealed partial class Game : IDisposable
         _lit.SetVector3("uCameraPos", _camera.Position);
         _lit.SetVector3("uFocus", ActivePos + new Vector3(0, _onFoot ? 0.35f : 0.45f, 0));
         _lit.SetInt("uOnFoot", _onFoot || _garage != null ? 1 : 0); // (nel garage le sue pareti restano solide, come le case a piedi)
-        _lit.SetInt("uCamInside", _cameraInside && !_onTrain && _garage == null ? 1 : 0);
+        _lit.SetInt("uCamInside", _cameraInside && !_onTrain && _garage == null && _house == null ? 1 : 0);
 
         _farFog = null;
         SetFog(false);
@@ -1154,6 +1167,8 @@ public sealed partial class Game : IDisposable
         float glow = Noise.Smooth(0.3f, 0.75f, 1f - _day.Daylight);
         float natural = glow; // i lampioni in strada si accendono col buio
         if (_garage != null) glow = MathF.Max(glow, 0.8f); // nel garage la luce del soffitto è sempre accesa
+        if (_house != null) natural = 0f; // in casa niente lampioni: le lampade di casa (accese, più forti col buio)
+        if (_house != null) glow = 0.22f + 0.42f * glow;
         _lampNear.Clear();
         if (glow > 0.01f || _garage != null)
         {
@@ -1168,6 +1183,7 @@ public sealed partial class Game : IDisposable
             _lampNear.Sort((a, b) => a.D.CompareTo(b.D));
             if (_garage != null) _lampNear.Insert(0, (0f, GarageLight())); // la plafoniera dell'officina, per prima
         }
+        HouseLamps();
         _lampGlow = glow;
         _lampArea = new Vector4(float.NaN);
         LampsFor(default);
@@ -1208,6 +1224,15 @@ public sealed partial class Game : IDisposable
         _opaque.Clear();
         _water.Clear();
         _ghost.Clear();
+        _cloudItems.Clear();
+        if (_house != null)
+        {
+            // In casa si vede solo la casa (e chi c'è dentro): il resto del mondo è fuori dalle finestre
+            _house.Collect(_opaque, _day.Daylight);
+            if (_kidAlpha > 0.01f) _kid.Collect(_kidAlpha < 0.99f ? _ghost : _opaque);
+            _particles.Collect(_opaque);
+            return;
+        }
         // Finestre, lampioni e lanterne: accesi col buio
         float night = Noise.Smooth(0.3f, 0.75f, 1f - _day.Daylight);
 
@@ -1342,14 +1367,14 @@ public sealed partial class Game : IDisposable
         // --- 2. Scena principale ---
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         _gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
-        Vector3 horizon = _day.SkyHorizon;
+        Vector3 horizon = _house != null ? new Vector3(0.05f, 0.04f, 0.04f) : _day.SkyHorizon; // (in casa il cielo non si vede)
         _gl.ClearColor(horizon.X, horizon.Y, horizon.Z, 1f);
         _gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         var proj = Projection((float)size.X / size.Y);
 
         // Cielo a gradiente dietro a tutto
-        if (Matrix4x4.Invert(_camera.View * proj, out Matrix4x4 invViewProj))
+        if (_house == null && Matrix4x4.Invert(_camera.View * proj, out Matrix4x4 invViewProj))
         {
             _gl.Disable(EnableCap.DepthTest);
             _gl.DepthMask(false);
@@ -1467,6 +1492,7 @@ public sealed partial class Game : IDisposable
         if (_garage == null) DrawCompass(size);
         if (_pilotedAircraft is { } aircraftHud) DrawAircraftHud(size, aircraftHud);
         else if (_garage == null && !_onBaggage && !_onFoot && !_onTrain) DrawCarHealth(size); // solo in auto
+        DrawHouseOverlay(size); // suggerimenti per entrare e uscire, velo del passaggio (vedi Game.House.cs)
         if (_paused) DrawPause(size);
         Mark("scena: minimappa");
         if (_debug.Profile) { _gl.Finish(); Mark("attesa gpu"); }
@@ -1660,7 +1686,8 @@ public sealed partial class Game : IDisposable
             return; // non c'è spazio per scendere da nessuna delle due parti
         }
 
-        if (_kid.Busy) return;
+        if (_kid.Busy || _fadeThen != null) return;
+        if (_house != null) { HouseKey(); return; } // in casa: sedersi, alzarsi, uscire (vedi Game.House.cs)
 
         // In treno: seduti ci si alza; vicino a un sedile ci si siede; alla porta, a treno fermo, si scende
         if (_onTrain)
@@ -1721,6 +1748,13 @@ public sealed partial class Game : IDisposable
             return;
         }
         if (NearbyBaggage()) { EnterBaggage(); return; } // il trenino dei bagagli: vedi Game.Baggage.cs
+        // Davanti alla porta di un edificio (più vicini che a una portiera): si entra in casa
+        if (NearbyHouseDoor() is { } houseDoor && NearbyAircraft() == null
+            && !NearerDoor(Vector2.Distance(new Vector2(houseDoor.Pos.X, houseDoor.Pos.Z), new Vector2(_kid.Position.X, _kid.Position.Z))))
+        {
+            FadeThrough(() => EnterHouse(houseDoor));
+            return;
+        }
         if (NearbyAircraft() is { } nearbyAircraft)
         {
             EnterAircraft(nearbyAircraft);
@@ -1903,6 +1937,12 @@ public sealed partial class Game : IDisposable
             // Come a piedi: mouse a destra, sguardo a destra (il finestrino può stare da una parte o dall'altra)
             _lookPan = Math.Clamp(_lookPan + delta.X * MouseYaw, -1.4f, 1.4f);
             _lookTilt = Math.Clamp(_lookTilt - delta.Y * MousePitch, -0.6f, 0.5f);
+        }
+        else if (_house != null)
+        {
+            // In casa: come per strada, il mouse gira la visuale attorno al personaggio, anche su e giù
+            _roomLook -= delta.X * MouseYaw;
+            _roomTilt = Math.Clamp(_roomTilt + delta.Y * MousePitch, RoomTiltMin, RoomTiltMax);
         }
         else if (_onTrain)
         {

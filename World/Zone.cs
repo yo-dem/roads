@@ -55,6 +55,8 @@ public sealed partial class Zone : IDisposable
     /// che ha la forma di una sedia o di una panchina ne registra uno per posto: ci si siede con E.
     /// </summary>
     public List<(Vector3 Pos, float Yaw)> Seats { get; } = new();
+    /// <summary>Le porte d'ingresso degli edifici del pezzo (mondo): con E davanti si entra (vedi <see cref="HouseInterior"/>).</summary>
+    public List<HouseDoor> Doors { get; } = new();
 
     /// <summary>Altezza della seduta, a misura del personaggio (circa 45 cm veri).</summary>
     public const float SeatHeight = 0.21f;

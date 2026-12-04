@@ -149,7 +149,8 @@ public sealed partial class Zone
 
             float baseY = float.MaxValue;
             foreach (var p in Corners(foot)) baseY = MathF.Min(baseY, HeightLocal(p.X, p.Y));
-            BuildBuilding(mb, glow, rng, new Vector3(center.X, baseY, center.Z), yaw, w, d, h, city);
+            bool shop = BuildBuilding(mb, glow, rng, new Vector3(center.X, baseY, center.Z), yaw, w, d, h, city);
+            AddDoor(new Vector3(center.X, baseY, center.Z), yaw, d, h, city, shop);
             AddBoxCollider(foot);
             _buildings.Add(foot);
             _buildingTops.Add(baseY + h + (city ? 0.6f : 1.8f)); // tetto compreso
@@ -202,6 +203,7 @@ public sealed partial class Zone
             float baseY = float.MaxValue;
             foreach (var p in Corners(foot)) baseY = MathF.Min(baseY, HeightLocal(p.X, p.Y));
             BuildBuilding(mb, glow, rng, new Vector3(center.X, baseY, center.Z), yaw, w, d, h, false, walls);
+            if (walls == null) AddDoor(new Vector3(center.X, baseY, center.Z), yaw, d, h, false, false); // (nel fienile no)
             AddBoxCollider(foot);
             _buildings.Add(foot);
             _buildingTops.Add(baseY + h + 1.8f); // tetto compreso
@@ -286,7 +288,8 @@ public sealed partial class Zone
     /// Un edificio: muri, finestre a piani (alcune accese di notte), porta sulla strada e tetto (a falde in paese,
     /// piatto con parapetto in città). Coordinate locali del pezzo; il lato +Z dell'edificio guarda la strada.
     /// </summary>
-    private static void BuildBuilding(MeshBuilder mb, MeshBuilder glow, Random rng, Vector3 basePos, float yaw,
+    /// <returns>Se al piano terra c'è un negozio (la tenda sopra la porta).</returns>
+    private static bool BuildBuilding(MeshBuilder mb, MeshBuilder glow, Random rng, Vector3 basePos, float yaw,
                                       float w, float d, float h, bool city, Vector3? wallColor = null)
     {
         Matrix4x4 old = mb.Transform, oldGlow = glow.Transform;
@@ -324,7 +327,8 @@ public sealed partial class Zone
 
         // Porta (e in città, spesso, la tenda di un negozio)
         mb.AddBox(new Vector3(0, 0.45f, d * 0.5f + 0.03f), new Vector3(0.75f, 1.25f, 0.05f), DoorWood);
-        if (city && rng.NextSingle() < 0.55f)
+        bool shop = city && rng.NextSingle() < 0.55f;
+        if (shop)
             mb.AddBox(new Vector3(0, 1.35f, d * 0.5f + 0.35f), new Vector3(MathF.Min(w * 0.7f, 3.2f), 0.1f, 0.7f), Awnings[rng.Next(4)]);
 
         if (city)
@@ -357,6 +361,23 @@ public sealed partial class Zone
                        building: true);
         mb.Transform = old;
         glow.Transform = oldGlow;
+        return shop;
+    }
+
+    /// <summary>
+    /// Registra la porta d'ingresso dell'edificio (centro della base <paramref name="basePos"/>, locale al pezzo; il lato
+    /// +Z guarda la strada): il punto davanti alla porta, sul marciapiede, e chi c'è dentro (il seme dell'interno).
+    /// </summary>
+    private void AddDoor(Vector3 basePos, float yaw, float d, float h, bool city, bool shop)
+    {
+        float out_ = d * 0.5f + 0.4f;
+        var at = basePos + new Vector3(MathF.Sin(yaw), 0f, MathF.Cos(yaw)) * out_;
+        at.Y = HeightLocal(at.X, at.Z);
+        int floors = Math.Max(1, (int)((h - 0.35f) / (city ? 1.2f : 1.05f)));
+        var world = at + Origin;
+        // (seme stabile tra una partita e l'altra: la stessa casa ha sempre lo stesso interno)
+        int seed = (int)MathF.Round(world.X * 10f) * 73856093 ^ (int)MathF.Round(world.Z * 10f) * 19349663;
+        Doors.Add(new HouseDoor(world, yaw, seed, city, shop, floors));
     }
 
     /// <summary>Tetto a due falde sopra una pianta sx × sz, col colmo lungo x.</summary>
