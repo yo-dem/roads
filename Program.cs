@@ -57,6 +57,7 @@ public static class Program
     ///   --autopilota x,z,q,gradi  in volo sopra quel punto (coordinate dell'aeroporto), a quota q, muso a quei gradi da +X,
     ///                             tenendo premuto spazio (pilota automatico di atterraggio)
     ///   --casa                    a piedi, dentro la casa con la porta più vicina
+    ///   --stanza nome             come --casa, subito in quella stanza (cucina, bagno, camera, soggiorno)
     ///   --cartello                l'auto parte davanti al palo dei cartelli più vicino, rivolta verso di lui
     ///   --siedi                   appena a piedi il personaggio si siede sulla seduta più vicina (con --enter)
     ///   --tasto NOME@secondi      (ripetibile) preme quel tasto a quell'istante (nomi di Silk.NET: Right, Enter, W, ...)
@@ -213,6 +214,10 @@ public static class Program
                 }
                 case "--casa":
                     d.HouseTest = true;
+                    break;
+                case "--stanza" when i + 1 < args.Length:
+                    d.HouseTest = true;
+                    d.HouseRoom = args[++i];
                     break;
                 case "--cartello":
                     d.AtSign = true;

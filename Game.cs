@@ -63,6 +63,7 @@ public sealed class DebugOptions
     public Vector4? AutopilotTest; // in volo in quel punto dell'aeroporto (x, z, quota, direzione in gradi da +X) col pilota automatico
     public bool AutopilotHold;     // (test) spazio tenuto premuto
     public bool HouseTest;         // (test) a piedi dentro la casa con la porta più vicina
+    public string? HouseRoom;      // (test) entrando, subito in questa stanza (cucina, bagno, camera, soggiorno)
     public bool BaggageTest;       // parte accanto al trenino dei bagagli (test)
     public Vector2? AirportSpot;   // ...o in questo punto dell'aeroporto (coordinate dell'aeroporto, test)
     public Vector3? LookAt;        // con --far, punto locale dell'aeroporto e altezza dal suolo (test)
@@ -1941,7 +1942,7 @@ public sealed partial class Game : IDisposable
         else if (_house != null)
         {
             // In casa: come per strada, il mouse gira la visuale attorno al personaggio, anche su e giù
-            _roomLook -= delta.X * MouseYaw;
+            _roomLook -= delta.X * MouseYaw * _house.Mirror; // (pianta specchiata: si gira dall'altra parte)
             _roomTilt = Math.Clamp(_roomTilt + delta.Y * MousePitch, RoomTiltMin, RoomTiltMax);
         }
         else if (_onTrain)

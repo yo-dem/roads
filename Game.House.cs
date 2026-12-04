@@ -60,13 +60,14 @@ public sealed partial class Game
     {
         _house?.Dispose();
         _house = new HouseInterior(_gl, door);
-        _room = HouseInterior.Spawn;
+        _room = _house.Spawn;
         _roomYaw = _roomLook = MathF.PI; // verso l'interno della stanza
         _roomTilt = RoomTiltRest;
         _roomSeat = -1;
         _farView = false;
         _kid.StandStill();
         _kid.SizeScale = 1f;
+        if (_debug.HouseRoom is { } roomName && _house.RoomSpot(roomName) is { } spot) _room = spot; // (test: --stanza)
         PlaceInHouse();
         Console.WriteLine($"Dentro casa (seme {door.Seed}{(door.City ? ", in cittÃ " : "")}{(door.Shop ? ", negozio" : "")})");
     }
@@ -103,7 +104,7 @@ public sealed partial class Game
             Console.WriteLine("Seduti");
             return;
         }
-        if (HouseInterior.AtExit(_room)) FadeThrough(ExitHouse);
+        if (h.AtExit(_room)) FadeThrough(ExitHouse);
     }
 
     /// <summary>Il posto piÃ¹ vicino a dove si Ã¨ e si guarda (entro mezzo passo abbondante), -1 se nessuno.</summary>
@@ -157,7 +158,8 @@ public sealed partial class Game
         else
         {
             var look = new Vector2(MathF.Sin(_roomLook), MathF.Cos(_roomLook));
-            var right = new Vector2(-look.Y, look.X);
+            // (con la pianta specchiata la destra dello schermo è la sinistra della casa)
+            var right = new Vector2(-look.Y, look.X) * h.Mirror;
             Vector2 move = look * moveY + right * moveX;
             if (jump) _kid.Jump();
             _kid.WalkInside(dt, move, slow, run && !slow, p => h.Free(p, Villager.Radius), ref _room, ref _roomYaw);
@@ -165,6 +167,8 @@ public sealed partial class Game
             _kid.Yaw = h.WorldYaw(_roomYaw);
         }
         HouseCamera(h);
+        if (_debug.Shots.Count > 0 && (int)(_time * 2f) != (int)((_time - dt) * 2f)) // test: dove si è nella casa
+            Console.WriteLine($"  t={_time:F1} casa: pos={_room.X:F2},{_room.Y:F2} yaw={_roomYaw:F2} look={_roomLook:F2} specchio={h.Mirror}");
     }
 
     /// <summary>
@@ -217,14 +221,14 @@ public sealed partial class Game
     {
         if (_house is not { } h) return;
         _lampNear.Clear();
-        foreach (var p in h.Lights) _lampNear.Add((0f, p));
+        foreach (var p in h.LightsAt(_room)) _lampNear.Add((0f, p));
     }
 
     /// <summary>Nel titolo, in casa: cosa si puÃ² fare.</summary>
     private string HouseStatus() =>
         "  |  in casa  |  " + (_roomSeat >= 0 ? "seduti: E o un passo per alzarsi"
             : NearHouseSeat() >= 0 ? "E per sederti"
-            : HouseInterior.AtExit(_room) ? "E per uscire"
+            : _house?.AtExit(_room) == true ? "E per uscire"
             : "WASD o frecce per camminare, Shift per correre, mouse per guardarsi attorno; alla porta E per uscire");
 
     /// <summary>
@@ -236,7 +240,7 @@ public sealed partial class Game
         if (_fadeThen == null && _fade < 0.5f)
         {
             if (_house != null)
-                hint = _roomSeat >= 0 ? null : NearHouseSeat() >= 0 ? "SIEDITI" : HouseInterior.AtExit(_room) ? "ESCI" : null;
+                hint = _roomSeat >= 0 ? null : NearHouseSeat() >= 0 ? "SIEDITI" : _house.AtExit(_room) ? "ESCI" : null;
             else if (NearbyHouseDoor() != null && NearbyAircraft() == null && !NearbyBaggage())
                 hint = "ENTRA";
         }
